@@ -1,93 +1,72 @@
-# Xius XP/Rep Tracker
+# Xius XP/Rep Tracker (`XiusXPRepTracker`)
 
-A HUD card for **modern World of Warcraft** and **World of Warcraft Forever**. It replaces the default XP and reputation bars with level, XP, rested XP, watched faction, session rates, gold, and time-to-level.
+**Xius XP/Rep Tracker** is a sleek, movable experience, reputation, battleground record, and session telemetry HUD card for the **Xius Core** suite featuring live XP/Rep per hour rates, Time-to-Level (TTL) and Time-to-Exalted estimates, kills-to-level tracking, gold/hour rate telemetry, and per-battleground win/loss records.
 
-Settings and Unlock Frames live in **[Xius Core](https://www.curseforge.com/wow/addons/xius-core)**. Faster loot, selling gray items, repair, Train All, and max-rank action bars live there too, under Quality of Life.
+---
 
-**Folder name:** `XiusXPRepTracker`  
-**Interfaces:** `120105` (modern) · `16001` (Forever)  
-**Commands:** `/xt` · `/xiusxp` · `/xxp` · `/xrep` · `/xxr`  
-**Version:** `1.6.0`
+## ✨ Key Features
 
-Loads on modern WoW and Forever. It does not load on Classic. Xius Core has to be installed and enabled.
+- **Live Experience & Time-to-Level Telemetry:** Tracks current XP, rested XP, XP/hour rate, estimated Time-to-Level (TTL), and kills remaining to level up with classic level-up ding styling.
+- **Automatic Reputation Mode at Max Level:** Automatically transitions to your currently watched faction bar at max level (or whenever configured), displaying standing progress, Rep/hour, and Time-to-Exalted estimates.
+- **Per-Battleground Lifetime Win/Loss Tracking:** Automatically records lifetime wins, losses, and win percentages for each PvP battleground and displays the active battleground's record while inside a match.
+- **Session, Instance & Gold/Hour Telemetry:** Tracks net session gold earned, gold/hour rate, active session elapsed time, and current dungeon/raid/battleground instance timers.
+- **Single-Frame Dark-Mode HUD Card:** Clean, movable dark-mode telemetry bar with one-click session reset, hover breakdown tooltips, and frame lock toggle.
+- **Integrated Xius Core Workspace:** Opens directly inside **Xius Core** (`/xxp` or `/xius`) with display mode rules, bar styling, scale sliders, and battleground stats reset controls.
 
-## Features
+---
 
-### HUD card
+## 💬 Slash Commands
 
-- Replaces the stock XP and reputation tracking bars.
-- Shows level, the XP or watched-faction bar, percent, and a rested overlay.
-- Watched reputation includes Friendship, Renown, and Paragon when the client provides them.
-- At max level, auto-falls back to the highest non-Exalted faction (or your watched one). Standing badge opens a faction picker.
-- Bar style, height, scale, and colors come from the Xius Core settings page.
-- The card can be turned off. The normal Blizzard bars come back.
+Primary command: `/xxp` *(aliases: *`/xrep`*, *`/xiusxpreptracker`*)*
 
-### Stats
+| Command | Action |
+| :--- | :--- |
+| `/xxp` | Open the **XP & Rep** settings page inside Xius Core |
+| `/xxp reset` | Reset the current XP, reputation, and gold session counters |
+| `/xxp resetbg` | Clear lifetime PvP battleground win/loss records |
+| `/xxp lock` | Toggle frame lock on the XP/Rep Tracker HUD card |
 
-Stats can sit in two places:
+---
 
-- **On the card (default).** Hover or click to expand.
-- **Separate stats box.** A compact panel that stays visible. The card stays collapsed.
+## ⚙️ Settings & Defaults
 
-Tracked metrics include session XP and time, **instance run time**, time played this level, total time played, rested XP, time to level, **overall TTL** (career pace), XP per hour, kills to level, quests to level, gold, and reputation rates. Each metric can be hidden.
+All settings are managed under **Xius Core -> XP & Rep**:
 
-### Moving
+| Setting | Default | Description |
+| :--- | :---: | :--- |
+| **Enable Xius XP/Rep Tracker** | **On** | Enables the XP, reputation, battleground, and session telemetry HUD card |
+| **Auto-Switch to Watched Rep at Max Level** | **On** | Switches the main progress bar to watched faction reputation at max level |
+| **Show Battleground Win/Loss in BGs** | **On** | Displays lifetime W/L record and win rate for the active PvP battleground |
+| **Show Gold & Instance Timers** | **On** | Displays net gold, gold/hour, session timer, and instance duration |
+| **Classic Ding Level-Up Highlight** | **On** | Highlights level-up milestones with classic visual/audio styling |
+| **Lock Frame Position** | **Off** | Locks the HUD card against accidental dragging |
 
-- **Unlock Frames** in `/xius`, or right-click the Xius Core minimap button, shows a drag handle on the card and the stats box.
-- Locking saves the position and hides the handle.
-- Shift-drag still moves the card while its own lock is off.
+---
 
-## Controls & Slash Commands
+## 🧩 More From Xius
 
-| Command / Input | Action |
-| --- | --- |
-| `/xt` · `/xiusxp` · `/xxp` · `/xrep` · `/xxr` | Open this page in Xius Core |
-| `/xt config` | Open this page in Xius Core |
-| `/xt panel` | Toggle the separate stats box |
-| `/xt lock` | Lock the card, or the stats box when that box is showing |
-| `/xt unlock` | Unlock the card and the stats box |
-| `/xt reset` | Reset session baselines |
-| `/xius xp` | Open this page in Xius Core |
-| Unlock Frames, or right-click the minimap button | Drag the card and the stats box |
+- **[Xius Core](https://www.curseforge.com/wow/addons/xius-core)** — Central dark-mode settings hub, Quality of Life automation, Flight Map upgrade, and Account Gold tracker
+- **[Xius Debug](https://github.com/XiusTV/XiusDebug)** (`/xbug`) — Unified Lua error and taint capture viewer
+- **[Xius Gear Set](https://github.com/XiusTV/XiusGearSet)** (`/xgear`) — Equipment manager, slot flyouts, gear automation, and trinket queue
+- **[Xius Instances](https://github.com/XiusTV/XiusInstances)** (`/xinst`) — Interactive dungeon maps, boss pins, loot viewer, and recommended routes
+- **[Xius It's Dead](https://github.com/XiusTV/XiusItsDead)** (`/xdead`) — DoT kill prediction overlays on unit frames and nameplates
+- **[Xius Kill Streak](https://github.com/XiusTV/XiusKillStreak)** (`/xkill`) — Ten-tier escalating PvE/PvP kill streak announcer
+- **[Xius Layer Swap](https://github.com/XiusTV/XiusLayer)** (`/xlayer`) — Open-world layer detection, swap requests, and automated hosting
+- **[Xius Marks Bar](https://github.com/XiusTV/XiusMarksBar)** (`/xmark`) — Compact raid marking bar, radial mark wheels, and pull timers
+- **[Xius Max Graphics](https://github.com/XiusTV/XiusMaxGFX)** (`/xgfx`) — Tiered graphics presets, color tints, and gathering/quest sparkles
+- **[Xius Spell Upgrade](https://github.com/XiusTV/XiusSpellUpgrade)** (`/xspell`) — Action-bar spell upgrade scanner and one-click upgrade workspace
+- **[Xius Threat Meter](https://github.com/XiusTV/XiusThreatMeter)** (`/xthreat`) — Real-time group threat meter and out-of-combat Ability Threat Estimator
 
-## Configuration
+---
 
-Open the page with `/xt` or `/xius xp`.
+## 🔗 Community & Support
 
-- **Card:** Enable, bar style, height, auto-track reputation, width, and lock.
-- **Stats:** On the card or in a separate box, expand on hover or click, and which metrics show.
-- **Loot, vendors, and training:** On the Quality of Life page in Xius Core.
+- **Author:** Xius ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
+- **Community & PUG Hub (StaX):** [StaX Discord](https://discord.gg/staxforever)
+- **Source Code & Bug Reports:** [GitHub Issues](https://github.com/XiusTV/XiusXPTracker/issues)
 
-Position and options are saved for the account.
+---
 
-## More From Xius
+## 🤖 Development & AI Disclosure
 
-### Xius Core - [GitHub](https://github.com/XiusTV/XiusCore) · [CurseForge](https://www.curseforge.com/wow/addons/xius-core)
-
-The settings and quality-of-life hub for the Xius addons. One window holds Quality of Life, General, and every other Xius addon you have installed.
-
-### Xius Threat Meter - [GitHub](https://github.com/XiusTV/XiusThreatMeter) · [CurseForge](https://www.curseforge.com/wow/addons/xius-threat-meter)
-
-A threat meter. Shows who is on the enemy's threat table, how much threat each player and pet has, and warns you before you pull aggro.
-
-### Xius Marks Bar - [GitHub](https://github.com/XiusTV/XiusMarksBar) · [CurseForge](https://www.curseforge.com/wow/addons/xius-marks-bar)
-
-A raid marking bar. Click the flag for world markers or the star for target markers. Includes 5 / 10 / 20 pull timers, ready check, and role check.
-
-### Xius Max Graphics - [GitHub](https://github.com/XiusTV/XiusMaxGFX) · [CurseForge](https://www.curseforge.com/wow/addons/xius-max-graphics)
-
-Graphics presets for Forever and retail. Ultimate, Balance, and Defaults raise view distance, grass, shadows, water, and image clarity, with optional loot and gathering sparkles.
-
-### Xius Kill Streak - [GitHub](https://github.com/XiusTV/XiusKillStreak) · [CurseForge](https://www.curseforge.com/wow/addons/xius-kill-streak)
-
-A ten-tier kill streak announcer for mobs and enemy players. Each tier shows a banner, plays a call, and keeps a counter for the streak and the time left.
-
-Their settings open from Xius Core.
-
-## License
-
-Credit **Xius** if you fork or redistribute.
-
-## Development & AI Disclosure
-
-This addon was built and refactored with the assistance of AI development tools (Cursor / LLMs) for code generation, UI layout structure, and the settings window, with manual architecture, in-game verification, and maintenance by Xius.
+Developed and maintained by **Xius** using AI-assisted development tools (Cursor / Grok Build and Google Antigravity) for Lua structuring and UI iteration, with all telemetry calculations, battleground tracking, and layout behaviors verified by the author.

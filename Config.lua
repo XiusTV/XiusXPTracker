@@ -21,17 +21,32 @@ end
 
 FBT.ADDON = ADDON
 FBT.TITLE = "Xius XP/Rep Tracker"
-FBT.DB_VERSION = 14
+FBT.DB_VERSION = 22
 
 FBT.defaults = {
-    dbVersion = 14,
+    dbVersion = 22,
     enabled = true,
     barStyle = "blizzard",
+    -- Slim = current compact metrics; classic = original chunky proportions.
+    barLayout = "slim",
+    -- Account-wide per-level TTL telemetry (## SavedVariables: ForeverBarTrackerDB).
+    accountLeveling = {
+        characters = {},
+        levelAverages = {},
+        levelMedians = {},
+    },
     autoTrackRep = false,
     autoTrackRepIgnoreExalted = true,
     autoTrackRepOnlyOutOfCombat = false,
     repPickerMode = "AUTO",
-    cardHeight = 64,
+    -- StatusBar fill thickness in pixels (outer collapsed height is derived).
+    cardHeight = 12,
+    -- Experience / reputation header label font size (collapsed height follows this).
+    barTextSize = 11,
+    -- Dynamic Island style: compact pill until hovered (EMBEDDED stats only).
+    islandMode = false,
+    islandCollapsedWidth = 240,
+    islandHoverDelay = 0.25,
     scale = 1,
     xpColor = { 122 / 255, 50 / 255, 201 / 255 },
     restedColor = { 31 / 255, 139 / 255, 255 },
@@ -42,6 +57,11 @@ FBT.defaults = {
     expandTrigger = "HOVER",
     showXPBar = true,
     showRepBar = true,
+    -- Quest log prediction overlays on XP / Rep bars (completed fill + all-log marker).
+    showQuestXPFill = true,
+    showQuestXPMark = true,
+    showQuestRepFill = true,
+    showQuestRepMark = true,
     showSessionTime = true,
     showInstanceTime = true,
     showTimeLevel = true,
@@ -67,7 +87,7 @@ FBT.defaults = {
     relativePoint = "BOTTOM",
     x = 0,
     y = 0,
-    width = 720,
+    width = 680,
     panelPoint = "CENTER",
     panelRelativePoint = "CENTER",
     panelX = 0,
@@ -201,11 +221,88 @@ function FBT:InitDB()
         end
         db.dbVersion = 13
     end
+    -- Legacy pass kept for older profiles that never reached the razor-thin bar model.
+    if version < 15 then
+        if (db.cardHeight or 0) >= 50 then
+            db.cardHeight = 8
+        end
+        db.dbVersion = 15
+    end
+    -- Wide strip + StatusBar thickness: restore full width, cardHeight = fill px.
+    if version < 16 then
+        if (db.width or 0) > 0 and (db.width or 0) < 600 then
+            db.width = 680
+        end
+        if (db.cardHeight or 0) > 16 then
+            db.cardHeight = 8
+        elseif (db.cardHeight or 0) < 4 then
+            db.cardHeight = 8
+        end
+        if type(db.panelWidth) ~= "number" or (db.panelWidth or 0) < 280 then
+            db.panelWidth = 340
+        end
+        db.dbVersion = 16
+    end
+    -- Medium-slim fill: 12px default (6-20 range), migrate razor-thin 8px saves.
+    if version < 17 then
+        if (db.cardHeight or 0) <= 8 then
+            db.cardHeight = 12
+        elseif (db.cardHeight or 0) > 20 then
+            db.cardHeight = 12
+        end
+        db.dbVersion = 17
+    end
+    if version < 18 then
+        if type(db.barTextSize) ~= "number" then
+            db.barTextSize = 11
+        end
+        db.dbVersion = 18
+    end
+    if version < 19 then
+        if db.islandMode == nil then
+            db.islandMode = false
+        end
+        if type(db.islandCollapsedWidth) ~= "number" then
+            db.islandCollapsedWidth = 240
+        end
+        if type(db.islandHoverDelay) ~= "number" then
+            db.islandHoverDelay = 0.25
+        end
+        db.dbVersion = 19
+    end
+    if version < 20 then
+        if db.barLayout ~= "classic" then
+            db.barLayout = "slim"
+        end
+        db.dbVersion = 20
+    end
+    if version < 21 then
+        -- Lifetime TTL OVERALL fields on accountLeveling.characters (levelXPMax, playedTotal).
+        db.dbVersion = 21
+    end
+    if version < 22 then
+        if db.showQuestXPFill == nil then
+            db.showQuestXPFill = true
+        end
+        if db.showQuestXPMark == nil then
+            db.showQuestXPMark = true
+        end
+        if db.showQuestRepFill == nil then
+            db.showQuestRepFill = true
+        end
+        if db.showQuestRepMark == nil then
+            db.showQuestRepMark = true
+        end
+        db.dbVersion = 22
+    end
     if db.enabled == nil then
         db.enabled = true
     end
     if db.barStyle ~= "minimal" then
         db.barStyle = "blizzard"
+    end
+    if db.barLayout ~= "classic" then
+        db.barLayout = "slim"
     end
     if db.autoTrackRep == nil then
         db.autoTrackRep = false
@@ -222,6 +319,18 @@ function FBT:InitDB()
     if type(db.cardHeight) ~= "number" then
         db.cardHeight = self.defaults.cardHeight
     end
+    if type(db.barTextSize) ~= "number" then
+        db.barTextSize = self.defaults.barTextSize
+    end
+    if db.islandMode == nil then
+        db.islandMode = false
+    end
+    if type(db.islandCollapsedWidth) ~= "number" then
+        db.islandCollapsedWidth = self.defaults.islandCollapsedWidth
+    end
+    if type(db.islandHoverDelay) ~= "number" then
+        db.islandHoverDelay = self.defaults.islandHoverDelay
+    end
     if type(db.scale) ~= "number" then
         db.scale = self.defaults.scale
     end
@@ -234,12 +343,60 @@ function FBT:InitDB()
     self.charDB = ForeverBarTrackerCharDB
     self.careerLevelStats = ForeverBarTrackerCharDB.careerLevelStats
 
+    -- Account-wide leveling telemetry lives on the ## SavedVariables table.
+    if type(db.accountLeveling) ~= "table" then
+        db.accountLeveling = {
+            characters = {},
+            levelAverages = {},
+            levelMedians = {},
+        }
+    end
+    if type(db.accountLeveling.characters) ~= "table" then
+        db.accountLeveling.characters = {}
+    end
+    if type(db.accountLeveling.levelAverages) ~= "table" then
+        db.accountLeveling.levelAverages = {}
+    end
+    if type(db.accountLeveling.levelMedians) ~= "table" then
+        db.accountLeveling.levelMedians = {}
+    end
+    -- Ensure lifetime TTL fields exist on every FirstName-Surname character row.
+    for _, char in pairs(db.accountLeveling.characters) do
+        if type(char) == "table" then
+            if type(char.levelXPMax) ~= "table" then
+                char.levelXPMax = {}
+            end
+            if type(char.playedTotal) ~= "number" then
+                char.playedTotal = 0
+            end
+            if type(char.playedLevel) ~= "number" then
+                char.playedLevel = 0
+            end
+        end
+    end
+    self.accountLeveling = db.accountLeveling
+
     if db.showOverallTTL == nil then
         db.showOverallTTL = true
     end
-    db.width = math.max(660, math.min(1200, db.width))
+    if db.showQuestXPFill == nil then
+        db.showQuestXPFill = true
+    end
+    if db.showQuestXPMark == nil then
+        db.showQuestXPMark = true
+    end
+    if db.showQuestRepFill == nil then
+        db.showQuestRepFill = true
+    end
+    if db.showQuestRepMark == nil then
+        db.showQuestRepMark = true
+    end
+    db.width = math.max(500, math.min(1200, db.width))
     db.panelWidth = math.max(280, math.min(520, db.panelWidth))
-    db.cardHeight = math.max(62, math.min(80, db.cardHeight))
+    db.cardHeight = math.max(6, math.min(28, db.cardHeight))
+    db.barTextSize = math.max(8, math.min(18, db.barTextSize))
+    db.islandCollapsedWidth = math.max(180, math.min(320, db.islandCollapsedWidth))
+    db.islandHoverDelay = math.max(0.2, math.min(0.4, db.islandHoverDelay))
     db.scale = math.max(0.75, math.min(1.5, db.scale))
 
     -- Join XiusCore profile table so /xius profile switches keep XP/Rep settings.
@@ -277,9 +434,95 @@ function FBT:SyncProfileDB()
     if type(self.db) == "table" then
         CopyDefaults(self.defaults, self.db)
         local db = self.db
-        db.width = math.max(660, math.min(1200, db.width or self.defaults.width))
+        local version = tonumber(db.dbVersion) or 1
+        if version < 16 then
+            if (db.width or 0) > 0 and (db.width or 0) < 600 then
+                db.width = 680
+            end
+            if (db.cardHeight or 0) > 16 then
+                db.cardHeight = 8
+            elseif (db.cardHeight or 0) < 4 then
+                db.cardHeight = 8
+            end
+            if type(db.panelWidth) ~= "number" or (db.panelWidth or 0) < 280 then
+                db.panelWidth = 340
+            end
+            db.dbVersion = 16
+        end
+        if version < 17 then
+            if (db.cardHeight or 0) <= 8 then
+                db.cardHeight = 12
+            elseif (db.cardHeight or 0) > 20 then
+                db.cardHeight = 12
+            end
+            db.dbVersion = 17
+        end
+        if version < 18 then
+            if type(db.barTextSize) ~= "number" then
+                db.barTextSize = 11
+            end
+            db.dbVersion = 18
+        end
+        if version < 19 then
+            if db.islandMode == nil then
+                db.islandMode = false
+            end
+            if type(db.islandCollapsedWidth) ~= "number" then
+                db.islandCollapsedWidth = 240
+            end
+            if type(db.islandHoverDelay) ~= "number" then
+                db.islandHoverDelay = 0.25
+            end
+            db.dbVersion = 19
+        end
+        if version < 20 then
+            if db.barLayout ~= "classic" then
+                db.barLayout = "slim"
+            end
+            db.dbVersion = 20
+        end
+        if version < 21 then
+            db.dbVersion = 21
+        end
+        if version < 22 then
+            if db.showQuestXPFill == nil then
+                db.showQuestXPFill = true
+            end
+            if db.showQuestXPMark == nil then
+                db.showQuestXPMark = true
+            end
+            if db.showQuestRepFill == nil then
+                db.showQuestRepFill = true
+            end
+            if db.showQuestRepMark == nil then
+                db.showQuestRepMark = true
+            end
+            db.dbVersion = 22
+        end
+        if db.barLayout ~= "classic" then
+            db.barLayout = "slim"
+        end
+        if type(db.accountLeveling) == "table" and type(db.accountLeveling.characters) == "table" then
+            for _, char in pairs(db.accountLeveling.characters) do
+                if type(char) == "table" then
+                    if type(char.levelXPMax) ~= "table" then
+                        char.levelXPMax = {}
+                    end
+                    if type(char.playedTotal) ~= "number" then
+                        char.playedTotal = 0
+                    end
+                    if type(char.playedLevel) ~= "number" then
+                        char.playedLevel = 0
+                    end
+                end
+            end
+        end
+        db.width = math.max(500, math.min(1200, db.width or self.defaults.width))
         db.panelWidth = math.max(280, math.min(520, db.panelWidth or self.defaults.panelWidth))
-        db.cardHeight = math.max(62, math.min(80, db.cardHeight or self.defaults.cardHeight))
+        db.cardHeight = math.max(6, math.min(28, db.cardHeight or self.defaults.cardHeight))
+        db.barTextSize = math.max(8, math.min(18, db.barTextSize or self.defaults.barTextSize))
+        db.islandCollapsedWidth = math.max(180, math.min(320, db.islandCollapsedWidth or self.defaults.islandCollapsedWidth))
+        db.islandHoverDelay = math.max(0.2, math.min(0.4, db.islandHoverDelay or self.defaults.islandHoverDelay))
         db.scale = math.max(0.75, math.min(1.5, db.scale or self.defaults.scale))
         if db.repPickerMode ~= "MANUAL" then
             db.repPickerMode = "AUTO"
@@ -363,6 +606,14 @@ function FBT:HandleSlash(msg)
         if self.ResetSession then
             self:ResetSession()
         end
+    elseif msg == "resetbg" or msg == "bg reset" or msg == "bgreset" then
+        if self.ResetBGStats then
+            self:ResetBGStats()
+        end
+    elseif msg == "bg" or msg == "bgstats" then
+        if self.PrintBGStats then
+            self:PrintBGStats()
+        end
     elseif msg == "unlock" then
         if self.db then
             self.db.isLocked = false
@@ -372,14 +623,14 @@ function FBT:HandleSlash(msg)
             self:Print("Card and stats box unlocked. Use Unlock Frames in /xius to move.")
         end
     else
-        self:Print("Commands: /xt config  |  /xt lock  |  /xt panel  |  /xt reset")
-        self:Print("Aliases: /xiusxp   /xt opt   /xxp   /xrep   /xxr (options)")
+        self:Print("Commands: /xxp config  |  /xxp lock  |  /xxp unlock  |  /xxp panel  |  /xxp reset  |  /xxp bg  |  /xxp resetbg")
     end
 end
 
-SLASH_XIUSXPTRACKER1 = "/xt"
-SLASH_XIUSXPTRACKER2 = "/xiusxp"
-SLASH_XIUSXPTRACKER3 = "/xxp"
+SLASH_XIUSXPTRACKER1 = "/xxp"
+-- Legacy aliases stay bound silently so old macros keep working.
+SLASH_XIUSXPTRACKER2 = "/xt"
+SLASH_XIUSXPTRACKER3 = "/xiusxp"
 SLASH_XIUSXPTRACKER4 = "/xrep"
 SLASH_XIUSXPTRACKER5 = "/xxr"
 SlashCmdList.XIUSXPTRACKER = function(msg)

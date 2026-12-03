@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+### Added
+- **Lifetime battleground Win/Loss** — account-wide `XiusXPRepTrackerDB.bgStats` (`["Warsong Gulch"] = { wins = 0, losses = 0 }`, etc.), keyed by English map name (localized name for unknown maps)
+- Match results detected from `GetBattlefieldWinner()` / `PVP_MATCH_COMPLETE` / `UPDATE_BATTLEFIELD_STATUS` against `UnitFactionGroup("player")`, counted once per match (`recordedThisMatch` guard, reload-safe)
+- Inside a PvP battleground only (`IsInInstance()` → `"pvp"`): `BG RECORD` / `BG WIN %` replace the REP / REP/HR stat slots, a `BG 14W - 6L (70.0%)` readout appears on the bar, and hover tooltips list the current map plus every tracked battleground
+- **Reset BG Stats** button (XP & Reputation tab, with confirmation), `/xxp resetbg`, and `/xxp bg` to list records. Normal **Reset Session** never touches BG records
+
+### Changed
+- New file `BGStats.lua`; `XiusXPRepTrackerDB` added to `## SavedVariables`
+
 ## 1.6.0
 Everything new since the GitHub **1.5.3** release (2026-11-16).
 

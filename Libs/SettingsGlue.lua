@@ -29,6 +29,11 @@ local BAR_STYLE_ITEMS = {
     { value = "minimal", text = "Minimal Dark" },
 }
 
+local BAR_LAYOUT_ITEMS = {
+    { value = "slim", text = "Slim (Default)" },
+    { value = "classic", text = "Classic Thick" },
+}
+
 local GROWTH_DIRECTION_ITEMS = {
     { value = "AUTO", text = "Auto (Screen Position)" },
     { value = "UP", text = "Always Expand Up" },
@@ -47,7 +52,7 @@ local TRACKED_STATS = {
     { "showTimePlayed", "Total time played on this character" },
     { "showXPHour", "XP / Hour" },
     { "showTTL", "Time to Level (TTL)" },
-    { "showOverallTTL", "Overall TTL (career + session blend)" },
+    { "showOverallTTL", "Overall TTL (lifetime XP /played average)" },
     { "showKTL", "Kills to Level (KTL)" },
     { "showQTL", "Quests to Level (QTL)" },
     { "showGoldSession", "Gold earned this session" },
@@ -91,34 +96,67 @@ local function BuildGeneralTab(api, db, Apply, Bool)
 
     api:AddSection("Card")
     Bool("enabled", "Enable XP and reputation card", "Shows or hides the XP/rep card and the separate stats box.")
-    api:AddDropdown("Bar style", BAR_STYLE_ITEMS, function()
+    api:AddDropdown("Chrome style", BAR_STYLE_ITEMS, function()
         return db.barStyle == "minimal" and "minimal" or "blizzard"
     end, function(value)
         db.barStyle = value == "minimal" and "minimal" or "blizzard"
         Apply("barStyle")
     end, "Blizzard Modern uses the gold border and experience ticks. Minimal Dark is a flat charcoal bar.")
-    api:AddSlider("Card height", 62, 80, 1, function()
-        return db.cardHeight or 64
+    api:AddDropdown("Bar Layout", BAR_LAYOUT_ITEMS, function()
+        return db.barLayout == "classic" and "classic" or "slim"
     end, function(value)
-        db.cardHeight = math.floor((tonumber(value) or 64) + 0.5)
+        local classic = value == "classic"
+        db.barLayout = classic and "classic" or "slim"
+        -- Match the style's default bar thickness on the Height slider.
+        if classic then
+            db.cardHeight = 20
+        else
+            db.cardHeight = 12
+        end
+        Apply("barLayout")
+        RefreshPage()
+    end, "Slim keeps the current compact bar. Classic Thick restores the original chunky proportions (taller fill, larger badge, more padding).")
+    api:AddSlider("Bar Width", 500, 1200, 10, function()
+        return db.width or 680
+    end, function(value)
+        db.width = math.floor((tonumber(value) or 680) + 0.5)
+        Apply("width")
+    end, "Live-updates the XP/rep card width. Drag the grip on the card to resize by hand.")
+    api:AddSlider("Bar Height / Thickness", 6, 28, 1, function()
+        return db.cardHeight or 12
+    end, function(value)
+        db.cardHeight = math.floor((tonumber(value) or 12) + 0.5)
         Apply("cardHeight")
-    end)
-    api:AddSlider("Card scale", 0.75, 1.5, 0.05, function()
+    end, "StatusBar fill thickness in pixels (Slim default 12, Classic default 20). Range 6–28. At 16px+ the Experience text centers over the fill. Overrides the layout preset height live.")
+    api:AddSlider("Bar Text Size", 8, 18, 1, function()
+        return db.barTextSize or 11
+    end, function(value)
+        db.barTextSize = math.floor((tonumber(value) or 11) + 0.5)
+        Apply("barTextSize")
+    end, "Font size for the XP/rep header and the expanded drawer stats. Bar and drawer heights reflow so text never overlaps.")
+    api:AddSlider("Scale", 0.75, 1.5, 0.05, function()
         return db.scale or 1
     end, function(value)
         local n = tonumber(value) or 1
         db.scale = math.floor((n * 100) + 0.5) / 100
         Apply("scale")
-    end, "Scales the XP/rep card and the separate stats box.")
-    api:AddSlider("Card width", 660, 1200, 10, function()
-        return db.width or 720
+    end, "Scales the XP/rep card and the separate stats box immediately.")
+
+    api:AddSection("Island Mode")
+    Bool("islandMode", "Island Mode (Dynamic Island pill)", "When enabled, the bar collapses to a compact centered pill until you hover it. Expands to the full bar and stats drawer on mouseover. Not used with the separate stats box.")
+    api:AddSlider("Island Collapsed Width", 180, 320, 10, function()
+        return db.islandCollapsedWidth or 240
     end, function(value)
-        db.width = math.floor((tonumber(value) or 720) + 0.5)
-        if FBT.RestoreCardPosition then
-            FBT:RestoreCardPosition()
-        end
-        Apply("width")
-    end)
+        db.islandCollapsedWidth = math.floor((tonumber(value) or 240) + 0.5)
+        Apply("islandCollapsedWidth")
+    end, "Width of the compact un-hovered pill.")
+    api:AddSlider("Hover Collapse Delay", 0.2, 0.4, 0.05, function()
+        return db.islandHoverDelay or 0.25
+    end, function(value)
+        local n = tonumber(value) or 0.25
+        db.islandHoverDelay = math.floor((n * 100) + 0.5) / 100
+        Apply("islandHoverDelay")
+    end, "Grace period after the cursor leaves before the island collapses, so Reset / gear / faction menus stay usable.")
 
     api:AddSection("Lock & Expansion")
     Bool("isLocked", "Lock XP/rep card", "Prevents resizing. Unlock Frames in /xius still moves it.")
@@ -131,7 +169,7 @@ local function BuildGeneralTab(api, db, Apply, Bool)
     end, function(value)
         db.growthDirection = value
         Apply("growthDirection")
-    end, "Auto chooses up or down based on the card's position on screen.")
+    end, "Auto chooses up or down based on the card's position on screen. Island Mode always expands downward.")
 
     api:AddSection("Separate Stats Box")
     api:AddCheckbox("Use separate always-visible stats box", function()
@@ -228,6 +266,13 @@ local function BuildXPRepTab(api, db, Apply, Bool)
     ColorRow("Rested XP bar color", "restedColor", FBT.defaults.restedColor)
     ColorRow("Reputation bar color", "repColor", FBT.defaults.repColor)
 
+    api:AddSection("Quest Log Predictions")
+    api:AddNote("Overlays on the XP and reputation bars estimate progress if you turn in quests from your log. Completed fill is a solid segment; the marker line shows all log quests. Hover a bar for totals.")
+    Bool("showQuestXPFill", "Show completed quests XP fill", "Emerald segment after your current XP showing completed quest turn-in XP.")
+    Bool("showQuestXPMark", "Show all log quests XP marker line", "Gold vertical marker at current XP plus every quest in your log.")
+    Bool("showQuestRepFill", "Show completed quests reputation fill", "Cyan segment after your current reputation for completed quests that reward the watched faction.")
+    Bool("showQuestRepMark", "Show all log quests reputation marker line", "Magenta vertical marker at current reputation plus all watched-faction quest rewards in your log.")
+
     api:AddSection("Automatic Faction Reputation Tracking")
     Bool("autoTrackRep", "Auto-track a faction when its reputation goes up", "Automatically switches your watched reputation bar to whichever faction just gained reputation.")
     Bool("autoTrackRepIgnoreExalted", "Ignore factions already at Exalted / Max", "Keeps your current watched bar instead of switching to an already-capped faction.")
@@ -242,6 +287,28 @@ local function BuildXPRepTab(api, db, Apply, Bool)
         Bool(TRACKED_STATS[i][1], TRACKED_STATS[i][2])
     end
 
+    api:AddSection("Battleground Record")
+    api:AddNote("While you are inside a PvP battleground, the card shows that map's lifetime Win/Loss record (BG RECORD / BG WIN % replace the REP slots, plus a short readout on the bar). Hover it for a breakdown of every battleground. Records are account-wide and are NOT cleared by Reset Session. Chat: /xxp bg to list, /xxp resetbg to clear.")
+    api:AddButtonGroup({
+        type = "buttonGroup",
+        width = 150,
+        spacing = 8,
+        align = "RIGHT",
+        buttons = {
+            {
+                text = "Reset BG Stats",
+                width = 150,
+                onClick = function()
+                    if FBT.PromptResetBGStats then
+                        FBT:PromptResetBGStats()
+                    end
+                end,
+            },
+        },
+    })
+
+    api:AddSection("Overall TTL History")
+    api:AddNote("TTL OVERALL is this character's lifetime average: (XP left this level) ÷ (total lifetime XP ÷ total /played). It persists across Reset, /reload, and relog. Hover for Lifetime XP, Played, and Life XP/Hr.")
     api:AddButtonGroup({
         type = "buttonGroup",
         width = 150,
@@ -268,6 +335,32 @@ local function BuildXPRepTab(api, db, Apply, Bool)
             },
         },
     })
+    api:AddButtonGroup({
+        type = "buttonGroup",
+        width = 150,
+        spacing = 8,
+        align = "RIGHT",
+        buttons = {
+            {
+                text = "Reset Account TTL",
+                width = 150,
+                onClick = function()
+                    if FBT.ResetAccountLevelingHistory then
+                        FBT:ResetAccountLevelingHistory()
+                    end
+                end,
+            },
+            {
+                text = "Prune Empty Alts",
+                width = 150,
+                onClick = function()
+                    if FBT.PruneAccountLevelingHistory then
+                        FBT:PruneAccountLevelingHistory()
+                    end
+                end,
+            },
+        },
+    })
 end
 
 Lib:RegisterModule({
@@ -280,7 +373,7 @@ Lib:RegisterModule({
     hidePageTitle = true,
     activeSubTab = "general",
     subTabs = SUB_TABS,
-    slashCommands = { "/xt", "/xiusxp", "/xxp", "/xrep", "/xxr" },
+    slashCommands = { "/xxp", "/xt", "/xiusxp", "/xrep", "/xxr" },
     defaults = FBT.defaults,
     getDB = function()
         return FBT.db
@@ -292,7 +385,9 @@ Lib:RegisterModule({
             return
         end
         for key, value in pairs(defaults) do
-            db[key] = CopyDefault(value)
+            if key ~= "accountLeveling" then
+                db[key] = CopyDefault(value)
+            end
         end
         if FBT.NotifySettingsChanged then
             FBT:NotifySettingsChanged()
