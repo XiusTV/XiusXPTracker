@@ -3,7 +3,7 @@
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
 ## Notes: HUD card for XP, reputation, and session stats. Type /xxp
 ## Author: Xius
-## Version: 1.7.0
+## Version: 1.7.1
 ## SavedVariables: ForeverBarTrackerDB, XiusXPRepTrackerDB
 ## SavedVariablesPerCharacter: ForeverBarTrackerCharDB
 ## AllowLoadGameType: forever, camelot
