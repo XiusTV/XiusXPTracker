@@ -467,6 +467,7 @@ local session = {
     avgQuestXP = 0,
     xpEarned = 0,
     startingRep = 0,
+    repBaselines = {},
     startMoney = 0,
     lastInstanceID = nil,
     instanceStartTime = nil,
@@ -488,6 +489,12 @@ function Fn.ValueHidden(v)
     if issecretvalue then
         local ok, secret = pcall(issecretvalue, v)
         if not ok or secret then
+            return true
+        end
+    end
+    if issecrettable then
+        local ok, secret = pcall(issecrettable, v)
+        if ok and secret then
             return true
         end
     end
@@ -689,7 +696,7 @@ function Fn.SafeUnitLevel(unit)
         return nil
     end
     local ok, level = pcall(UnitLevel, unit)
-    if not ok then
+    if not ok or Fn.ValueHidden(level) or type(level) ~= "number" then
         return nil
     end
     return level
@@ -1613,29 +1620,42 @@ function Fn.RemainingToMax(info)
 end
 
 function Fn.RatePerHour(gained, elapsed)
-    if not elapsed or elapsed <= 0 then
+    gained = Fn.PublicNumber(gained, 0)
+    elapsed = Fn.PublicNumber(elapsed, 0)
+    if gained ~= gained or elapsed ~= elapsed or elapsed <= 0 or gained == 0 then
         return 0
     end
-    return (gained / elapsed) * 3600
+    local dt = elapsed < 1 and 1 or elapsed
+    local rate = (gained / dt) * 3600
+    if rate ~= rate or rate == math.huge or rate == -math.huge then
+        return 0
+    end
+    return rate
 end
 
 function Fn.TimeFromRate(remaining, perHour)
-    if not perHour or perHour <= 0 or not remaining or remaining <= 0 then
+    remaining = Fn.PublicNumber(remaining, 0)
+    perHour = Fn.PublicNumber(perHour, 0)
+    if remaining ~= remaining or perHour ~= perHour or perHour <= 0 or remaining <= 0 then
         return nil
     end
-    return (remaining / perHour) * 3600
+    local secs = (remaining / perHour) * 3600
+    if secs ~= secs or secs == math.huge or secs < 0 then
+        return nil
+    end
+    return secs
 end
 
 function Fn.EnsureCareerTable()
-    if type(ForeverBarTrackerCharDB) ~= "table" then
-        ForeverBarTrackerCharDB = {}
+    if type(XiusXPRepTrackerCharDB) ~= "table" then
+        XiusXPRepTrackerCharDB = {}
     end
-    if type(ForeverBarTrackerCharDB.careerLevelStats) ~= "table" then
-        ForeverBarTrackerCharDB.careerLevelStats = {}
+    if type(XiusXPRepTrackerCharDB.careerLevelStats) ~= "table" then
+        XiusXPRepTrackerCharDB.careerLevelStats = {}
     end
-    FBT.charDB = ForeverBarTrackerCharDB
-    FBT.careerLevelStats = ForeverBarTrackerCharDB.careerLevelStats
-    return ForeverBarTrackerCharDB.careerLevelStats
+    FBT.charDB = XiusXPRepTrackerCharDB
+    FBT.careerLevelStats = XiusXPRepTrackerCharDB.careerLevelStats
+    return XiusXPRepTrackerCharDB.careerLevelStats
 end
 
 function Fn.MarkCareerActivity()
@@ -1781,10 +1801,10 @@ function Fn.EnsureFallbackXPCurve()
 end
 
 function Fn.EnsureAccountLeveling()
-    if type(ForeverBarTrackerDB) ~= "table" then
-        ForeverBarTrackerDB = {}
+    if type(XiusXPRepTrackerDB) ~= "table" then
+        XiusXPRepTrackerDB = {}
     end
-    local root = ForeverBarTrackerDB
+    local root = XiusXPRepTrackerDB
     if type(root.accountLeveling) ~= "table" then
         root.accountLeveling = {
             characters = {},
@@ -2467,6 +2487,17 @@ function Fn.SnapshotXP()
 end
 
 function Fn.CacheFactionBaseline(force)
+    if force then
+        if type(session.repBaselines) == "table" then
+            for k in pairs(session.repBaselines) do
+                session.repBaselines[k] = nil
+            end
+        else
+            session.repBaselines = {}
+        end
+    elseif type(session.repBaselines) ~= "table" then
+        session.repBaselines = {}
+    end
     local info = FBT:GetWatchedFaction(true)
     -- A nil blip (loading, unwatch flicker) must not wipe the baseline.
     -- The next real read would otherwise treat current standing as the start
@@ -2475,10 +2506,20 @@ function Fn.CacheFactionBaseline(force)
         return
     end
     local mode = Fn.RepTrackMode(info)
+    local key = tostring(info.factionID or info.name or 0) .. ":" .. tostring(mode)
     if force or session.factionID ~= info.factionID or session.repMode ~= mode then
         session.factionID = info.factionID
         session.repMode = mode
-        session.startingRep = Fn.RepTrackValue(info)
+        local savedBase = (not force) and session.repBaselines[key] or nil
+        if savedBase ~= nil then
+            session.startingRep = savedBase
+        else
+            local curVal = Fn.RepTrackValue(info)
+            session.startingRep = curVal
+            session.repBaselines[key] = curVal
+        end
+    elseif session.repBaselines[key] == nil then
+        session.repBaselines[key] = session.startingRep or Fn.RepTrackValue(info)
     end
 end
 
@@ -3085,9 +3126,14 @@ function Fn.ApplyCardBackdrop(frame)
         return
     end
     Fn.EnsureInnerShadow(frame)
+    local ui = _G.XiusCore and _G.XiusCore.UI
+    if ui and ui.ApplyHudBackdrop then
+        ui.ApplyHudBackdrop(frame, 12, 0.82)
+        return
+    end
     frame:SetBackdrop(CARD_BACKDROP)
-    frame:SetBackdropColor(0.06, 0.06, 0.08, 0.92)
-    frame:SetBackdropBorderColor(1.0, 0.82, 0.35, 1.0)
+    frame:SetBackdropColor(0.06, 0.06, 0.08, 0.82)
+    frame:SetBackdropBorderColor(0.86, 0.72, 0.34, 0.95)
 end
 
 function FBT:ApplyBarColors()
@@ -3160,108 +3206,75 @@ function Fn.SetFont(fs, template, size, flags)
     if font then
         fs:SetFont(font, size, flags or "")
     end
+    if fs.SetShadowColor then
+        fs:SetShadowColor(0, 0, 0, 1)
+    end
+    if fs.SetShadowOffset then
+        fs:SetShadowOffset(1, -1)
+    end
 end
 
 function Fn.StyleMeterButton(btn, hover)
-    btn:SetBackdrop(MINIMAL_BACKDROP)
-    btn:SetBackdropColor(COLOR.btn[1], COLOR.btn[2], COLOR.btn[3], COLOR.btn[4])
-    btn:SetBackdropBorderColor(COLOR.border[1], COLOR.border[2], COLOR.border[3], 0.7)
+    if btn.SetBackdrop then
+        local ui = _G.XiusCore and _G.XiusCore.UI
+        if ui and ui.ApplyHudBackdrop then
+            ui.ApplyHudBackdrop(btn, 10, 0.92)
+        else
+            btn:SetBackdrop(BADGE_BACKDROP)
+            btn:SetBackdropColor(0.10, 0.09, 0.08, 0.94)
+            btn:SetBackdropBorderColor(0.86, 0.72, 0.34, 0.95)
+        end
+    end
     btn:SetScript("OnEnter", function(self)
-        self:SetBackdropColor(COLOR.btnHover[1], COLOR.btnHover[2], COLOR.btnHover[3], 1)
+        if self.SetBackdropColor then
+            self:SetBackdropColor(0.22, 0.16, 0.08, 1)
+        end
+        if self.SetBackdropBorderColor then
+            self:SetBackdropBorderColor(1.0, 0.82, 0.0, 1)
+        end
         if hover then
             hover(self, true)
         end
     end)
     btn:SetScript("OnLeave", function(self)
-        self:SetBackdropColor(COLOR.btn[1], COLOR.btn[2], COLOR.btn[3], COLOR.btn[4])
+        if self.SetBackdropColor then
+            self:SetBackdropColor(0.06, 0.06, 0.08, 0.92)
+        end
+        if self.SetBackdropBorderColor then
+            self:SetBackdropBorderColor(0.86, 0.72, 0.34, 0.95)
+        end
         if hover then
             hover(self, false)
         end
     end)
 end
 
-local privateTip
-
-function Fn.EnsurePrivateTooltip()
-    if privateTip then
-        return privateTip
-    end
-    local tip = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-    tip:SetFrameStrata("TOOLTIP")
-    tip:SetFrameLevel(150)
-    tip:SetClampedToScreen(true)
-    tip:SetBackdrop(TOOLTIP_BACKDROP)
-    tip:SetBackdropColor(0.06, 0.06, 0.08, 0.96)
-    tip:SetBackdropBorderColor(1.0, 0.82, 0.35, 1)
-    tip:Hide()
-
-    local title = tip:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOPLEFT", 8, -7)
-    title:SetJustifyH("LEFT")
-    title:SetTextColor(COLOR.gold[1], COLOR.gold[2], COLOR.gold[3], 1)
-    tip.title = title
-
-    local body = tip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    body:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-    body:SetJustifyH("LEFT")
-    body:SetWidth(220)
-    body:SetTextColor(0.82, 0.82, 0.82, 1)
-    tip.body = body
-
-    privateTip = tip
-    return tip
-end
-
--- Place the private tooltip beside the owner: prefer left (TOPRIGHT->TOPLEFT -8),
--- flip to the right only when a left placement would clip off-screen.
-function Fn.AnchorPrivateTooltipBeside(owner)
-    local tip = privateTip
-    if not tip or not owner then
+function FBT:ShowTooltip(owner, titleText, bodyText, bodyWidth, beside)
+    if not owner or not GameTooltip then
         return
     end
-    tip:ClearAllPoints()
-    local tipW = tip:GetWidth() or 160
-    local ownerLeft = owner.GetLeft and owner:GetLeft()
-    local preferLeft = true
-    if type(ownerLeft) == "number" and not Fn.ValueHidden(ownerLeft) then
-        -- UIParent left edge ~0 in screen coords; leave a small safety margin.
-        if ownerLeft < (tipW + 24) then
-            preferLeft = false
+    local anchor = "ANCHOR_TOP"
+    if beside then
+        local ownerLeft = owner.GetLeft and owner:GetLeft()
+        if type(ownerLeft) == "number" and not Fn.ValueHidden(ownerLeft) and ownerLeft < 240 then
+            anchor = "ANCHOR_RIGHT"
+        else
+            anchor = "ANCHOR_LEFT"
         end
     end
-    if preferLeft then
-        tip:SetPoint("TOPRIGHT", owner, "TOPLEFT", -8, 0)
-    else
-        tip:SetPoint("TOPLEFT", owner, "TOPRIGHT", 8, 0)
-    end
-end
-
-function FBT:ShowTooltip(owner, titleText, bodyText, bodyWidth, beside)
-    if not owner then
+    local ui = _G.XiusCore and _G.XiusCore.UI
+    if ui and ui.ShowTooltip then
+        ui.ShowTooltip(owner, titleText or "", bodyText, anchor)
         return
     end
-    local tip = Fn.EnsurePrivateTooltip()
-    local width = tonumber(bodyWidth) or 220
-    if width < 140 then
-        width = 140
+    GameTooltip:SetOwner(owner, anchor)
+    GameTooltip:SetText(titleText or "", 1, 0.82, 0)
+    if type(bodyText) == "string" and bodyText ~= "" then
+        for line in bodyText:gmatch("[^\n]+") do
+            GameTooltip:AddLine(line, 0.92, 0.92, 0.92, true)
+        end
     end
-    if width > 420 then
-        width = 420
-    end
-    tip.body:SetWidth(width)
-    tip.title:SetWidth(width)
-    tip.title:SetText(titleText or "")
-    tip.body:SetText(bodyText or "")
-    local w = math.max(tip.title:GetStringWidth() or 120, math.min(width, tip.body:GetStringWidth() or 180)) + 16
-    local h = (tip.title:GetStringHeight() or 14) + (tip.body:GetStringHeight() or 14) + 18
-    tip:SetSize(math.max(140, w), math.max(38, h))
-    tip:ClearAllPoints()
-    if beside then
-        Fn.AnchorPrivateTooltipBeside(owner)
-    else
-        tip:SetPoint("BOTTOM", owner, "TOP", 0, 6)
-    end
-    tip:Show()
+    GameTooltip:Show()
 end
 
 local factionMenu
@@ -3333,7 +3346,7 @@ function Fn.FitBadgeStandingText(code)
         return
     end
     -- GetWidth() can be 0 before the first layout pass (0 is truthy in Lua).
-    local badgeW = badge:GetWidth()
+    local badgeW = Fn.PublicNumber(badge:GetWidth(), 0)
     if type(badgeW) ~= "number" or badgeW < 10 then
         badgeW = select(1, Fn.BadgeFrameSize(true))
     end
@@ -3448,9 +3461,14 @@ function Fn.EnsureFactionPicker()
     menu:SetFrameStrata("TOOLTIP")
     menu:SetToplevel(true)
     menu:SetClampedToScreen(true)
-    menu:SetBackdrop(TOOLTIP_BACKDROP)
-    menu:SetBackdropColor(0.05, 0.05, 0.07, 0.98)
-    menu:SetBackdropBorderColor(1.0, 0.82, 0.35, 0.95)
+    local ui = _G.XiusCore and _G.XiusCore.UI
+    if ui and ui.ApplyDialogBackdrop then
+        ui.ApplyDialogBackdrop(menu, false, 0.96)
+    else
+        menu:SetBackdrop(TOOLTIP_BACKDROP)
+        menu:SetBackdropColor(0.06, 0.06, 0.08, 0.96)
+        menu:SetBackdropBorderColor(0.86, 0.72, 0.34, 0.95)
+    end
     menu:EnableMouse(true)
     menu:EnableMouseWheel(true)
     menu:Hide()
@@ -3694,8 +3712,8 @@ function Fn.ToggleFactionPicker(owner)
 end
 
 function FBT:HideTooltip()
-    if privateTip then
-        privateTip:Hide()
+    if GameTooltip then
+        GameTooltip:Hide()
     end
 end
 
@@ -3823,7 +3841,7 @@ function Fn.CreateThinBar(parent, height)
     end
     holder.ticks = ticks
     function holder:LayoutTicks()
-        local width = self:GetWidth()
+        local width = Fn.PublicNumber(self:GetWidth(), 0)
         local minimal = FBT.db and FBT.db.barStyle == "minimal"
         local show = width > 40 and not minimal
         if minimal then
@@ -3875,7 +3893,7 @@ function Fn.LayoutRest(holder, current, extra, maxV)
         Fn.HideRest(holder)
         return
     end
-    local width = holder:GetWidth() - 2
+    local width = Fn.PublicNumber(holder:GetWidth(), 0) - 2
     if width <= 0 then
         Fn.HideRest(holder)
         return
@@ -3936,7 +3954,7 @@ function Fn.LayoutQuestFill(holder, current, extra, maxV, r, g, b, a)
         holder.questFillKey = nil
         return
     end
-    local width = holder:GetWidth() - 2
+    local width = Fn.PublicNumber(holder:GetWidth(), 0) - 2
     if width <= 0 then
         if fill:IsShown() then
             fill:Hide()
@@ -3989,7 +4007,7 @@ function Fn.LayoutQuestMarker(holder, current, allExtra, maxV, r, g, b, pulseAtC
         holder.questMarkKey = nil
         return
     end
-    local width = holder:GetWidth() - 2
+    local width = Fn.PublicNumber(holder:GetWidth(), 0) - 2
     if width <= 0 then
         return
     end
@@ -4245,14 +4263,6 @@ function Fn.ScanQuestLogPredictions()
     end
     local completedXP, allXP, completedRep, allRep = 0, 0, 0, 0
     local watchedID = Fn.GetWatchedFactionIDForQuests()
-    local QL = C_QuestLog
-    local num = 0
-    if QL and QL.GetNumQuestLogEntries then
-        local ok, n = pcall(QL.GetNumQuestLogEntries)
-        if ok and type(n) == "number" and not Fn.ValueHidden(n) then
-            num = n
-        end
-    end
     -- One selection snapshot for the whole scan (avoids N restore round-trips).
     S.questScanBatch = true
     S.questScanDidSelect = false
@@ -4263,27 +4273,68 @@ function Fn.ScanQuestLogPredictions()
             S.questScanPrevSel = sel
         end
     end
-    for i = 1, num do
-        local info
-        if QL and QL.GetInfo then
-            local ok, row = pcall(QL.GetInfo, i)
-            if ok and type(row) == "table" and not Fn.ValueHidden(row) then
-                info = row
-            end
+
+    -- Prefer centralized XiusCore QuestCache (single coalesced scan across all Xius addons).
+    local questSnap
+    if _G.XiusCore and _G.XiusCore.UseService then
+        local qc = S.questCache
+        if qc == nil then
+            qc = _G.XiusCore:UseService("QuestCache") or false
+            S.questCache = qc
         end
-        if info and not info.isHeader and not info.isHidden then
-            local questID = tonumber(info.questID) or 0
+        questSnap = qc and qc.Get and qc:Get() or nil
+    end
+
+    if questSnap and type(questSnap.entries) == "table" then
+        local entries = questSnap.entries
+        for k = 1, #entries do
+            local row = entries[k]
+            local questID = row and tonumber(row.questID) or 0
             if questID > 0 then
                 local xp = Fn.QuestRewardXP(questID)
                 local rep = 0
                 if watchedID > 0 then
-                    rep = Fn.QuestRewardRepForFaction(questID, i, watchedID)
+                    rep = Fn.QuestRewardRepForFaction(questID, row.index, watchedID)
                 end
                 allXP = allXP + xp
                 allRep = allRep + rep
-                if Fn.QuestIsComplete(questID, info) then
+                if row.isComplete then
                     completedXP = completedXP + xp
                     completedRep = completedRep + rep
+                end
+            end
+        end
+    else
+        local QL = C_QuestLog
+        local num = 0
+        if QL and QL.GetNumQuestLogEntries then
+            local ok, n = pcall(QL.GetNumQuestLogEntries)
+            if ok and type(n) == "number" and not Fn.ValueHidden(n) then
+                num = n
+            end
+        end
+        for i = 1, num do
+            local info
+            if QL and QL.GetInfo then
+                local ok, row = pcall(QL.GetInfo, i)
+                if ok and type(row) == "table" and not Fn.ValueHidden(row) then
+                    info = row
+                end
+            end
+            if info and not info.isHeader and not info.isHidden then
+                local questID = tonumber(info.questID) or 0
+                if questID > 0 then
+                    local xp = Fn.QuestRewardXP(questID)
+                    local rep = 0
+                    if watchedID > 0 then
+                        rep = Fn.QuestRewardRepForFaction(questID, i, watchedID)
+                    end
+                    allXP = allXP + xp
+                    allRep = allRep + rep
+                    if Fn.QuestIsComplete(questID, info) then
+                        completedXP = completedXP + xp
+                        completedRep = completedRep + rep
+                    end
                 end
             end
         end
@@ -4664,6 +4715,12 @@ function Fn.SavePosition()
     db.relativePoint = relativePoint or "BOTTOMLEFT"
     db.x = Fn.PublicNumber(x, db.x or 0)
     db.y = Fn.PublicNumber(y, db.y or 0)
+    if card.SetDontSavePosition then
+        pcall(card.SetDontSavePosition, card, true)
+    end
+    if card.SetUserPlaced then
+        pcall(card.SetUserPlaced, card, false)
+    end
     -- Never overwrite the configured full width with island pill / mid-morph sizes.
     if not Fn.IsIslandMode() then
         db.width = math.max(C.MIN_WIDTH, Fn.Round(Fn.PublicNumber(card:GetWidth(), db.width or C.MIN_WIDTH)))
@@ -4686,6 +4743,12 @@ function Fn.SavePanelPosition()
     db.panelRelativePoint = relativePoint or "CENTER"
     db.panelX = Fn.PublicNumber(x, db.panelX or 0)
     db.panelY = Fn.PublicNumber(y, db.panelY or 0)
+    if panel.SetDontSavePosition then
+        pcall(panel.SetDontSavePosition, panel, true)
+    end
+    if panel.SetUserPlaced then
+        pcall(panel.SetUserPlaced, panel, false)
+    end
     db.panelWidth = math.max(C.PANEL_MIN_WIDTH, Fn.Round(Fn.PublicNumber(panel:GetWidth(), db.panelWidth or C.PANEL_MIN_WIDTH)))
 end
 
@@ -4712,8 +4775,8 @@ function FBT:NudgePanelClearOfOptions()
     if not overlaps then
         return
     end
-    local screenW = GetScreenWidth() or 0
-    local width = ui.panel:GetWidth() or C.PANEL_WIDTH
+    local screenW = Fn.PublicNumber(GetScreenWidth(), 0)
+    local width = Fn.PublicNumber(ui.panel:GetWidth(), C.PANEL_WIDTH)
     local x = wRight + 12
     if screenW > 0 and (x + width) > (screenW - 8) then
         x = wLeft - width - 12
@@ -4734,7 +4797,7 @@ function FBT:RestoreCardPosition()
         S.pendingLayout = true
         return
     end
-    local db = self.db or ForeverBarTrackerDB
+    local db = self.db or XiusXPRepTrackerDB
     local card = ui.card
     if not db or not card or not db.point then
         return
@@ -4772,7 +4835,7 @@ function FBT:RestorePanelPosition()
         S.pendingLayout = true
         return
     end
-    local db = self.db or ForeverBarTrackerDB
+    local db = self.db or XiusXPRepTrackerDB
     local panel = ui.panel
     if not db or not panel then
         return
@@ -4819,7 +4882,7 @@ function Fn.LayoutStatsGrid()
     if not host or not grid or not cols then
         return
     end
-    local availWidth = math.max(1, host:GetWidth() - (C.LEFT_MARGIN + C.RIGHT_MARGIN))
+    local availWidth = math.max(1, Fn.PublicNumber(host:GetWidth(), C.MIN_WIDTH) - (C.LEFT_MARGIN + C.RIGHT_MARGIN))
     local compact = (ui.panel and host == ui.panel) or Fn.IsSeparateStatsMode()
     local repMode = ui.repModeGrid and true or false
     local stats = Fn.CollectStatWidgets()
@@ -5168,7 +5231,7 @@ function Fn.AnimOnUpdate(self, elapsed)
     end
 
     if ui.targetWidth then
-        local cw = ui.currentWidth or self:GetWidth() or ui.targetWidth
+        local cw = ui.currentWidth or Fn.PublicNumber(self:GetWidth(), ui.targetWidth)
         local tw = ui.targetWidth
         if math.abs(tw - cw) <= 0.5 then
             ui.currentWidth = tw
@@ -5302,7 +5365,7 @@ function FBT:SetIslandHovered(hovered)
     if type(morph) ~= "number" then
         morph = want and 0 or 1
         if ui.card then
-            local w = ui.card:GetWidth() or Fn.IslandCollapsedWidth()
+            local w = Fn.PublicNumber(ui.card:GetWidth(), Fn.IslandCollapsedWidth())
             local pillW = Fn.IslandCollapsedWidth()
             local fullW = Fn.IslandFullWidth()
             if fullW > pillW then
@@ -5518,7 +5581,7 @@ function Fn.LayoutHeaderBars(mode)
     local overlay = Fn.UsesBarOverlay(dual)
     local islandPill = Fn.IsIslandPill()
     local layoutStyle = (FBT.db and FBT.db.barLayout == "classic") and "c" or "s"
-    local layoutKey = mode .. ":" .. tostring(Fn.StatusBarThickness()) .. (overlay and ":o" or ":a") .. (islandPill and ":i" or "") .. ":" .. layoutStyle .. ":" .. tostring(Fn.LabelGap())
+    local layoutKey = mode .. ":" .. tostring(Fn.StatusBarThickness()) .. ":" .. tostring(Fn.BarTextSize()) .. (overlay and ":o" or ":a") .. (islandPill and ":i" or "") .. ":" .. layoutStyle .. ":" .. tostring(Fn.LabelGap())
     if ui.headerBarMode == layoutKey then
         return
     end
@@ -6460,14 +6523,14 @@ function FBT:ApplySettings(key)
             self:SetExpanded(false)
         end
     end
-    if key == "showXPBar" or key == "showRepBar" then
+    if key == nil or key == "showXPBar" or key == "showRepBar" then
         ui.headerBarMode = nil
         S.headerDual = false
         ui.barKind = nil
         ui.repCur = nil
         ui.repMax = nil
     end
-    if key == "showQuestXPFill" or key == "showQuestXPMark" or key == "showQuestRepFill" or key == "showQuestRepMark" then
+    if key == nil or key == "showQuestXPFill" or key == "showQuestXPMark" or key == "showQuestRepFill" or key == "showQuestRepMark" then
         self:UpdateQuestPredictionOverlays()
     end
     if key == nil or key == "enabled" then
@@ -6511,7 +6574,7 @@ end
 
 function FBT:ResetSession()
     -- Session-only reset. Lifetime TTL OVERALL inputs (levelXPMax, playedTotal)
-    -- live on ForeverBarTrackerDB.accountLeveling and are intentionally untouched.
+    -- live on XiusXPRepTrackerDB.accountLeveling and are intentionally untouched.
     Fn.PersistPlayedToSaved()
     session.startTime = GetTime()
     session.xpEarned = 0
@@ -6520,6 +6583,9 @@ function FBT:ResetSession()
     session.avgKillXP = 0
     session.avgQuestXP = 0
     session.awaitNewLevelXP = nil
+    session.preWrapXP = nil
+    session.preWrapMax = nil
+    session.preWrapAt = nil
     session.moneyReady = false
     session.startMoney = 0
     Fn.EnsureMoneyBaseline()
@@ -6599,6 +6665,9 @@ function FBT:StartSession()
     session.avgKillXP = 0
     session.avgQuestXP = 0
     session.awaitNewLevelXP = nil
+    session.preWrapXP = nil
+    session.preWrapMax = nil
+    session.preWrapAt = nil
     session.moneyReady = false
     session.startMoney = 0
     Fn.EnsureMoneyBaseline()
@@ -6767,21 +6836,40 @@ function Fn.BuildStatsContent(parent)
     stats:Hide()
 
     local function MakeActionButton(label, width)
-        local btn = CreateFrame("Button", nil, stats, "BackdropTemplate")
-        btn:SetSize(width, Fn.DrawerControlRowHeight())
-        Fn.StyleMeterButton(btn, function(_, entering)
-            if entering then
-                Fn.OnCardEnter()
-            else
-                Fn.OnCardLeave()
+        local btn
+        local okBtn, created = pcall(CreateFrame, "Button", nil, stats, "UIPanelButtonTemplate")
+        if okBtn and created then
+            btn = created
+            btn:SetSize(width, Fn.DrawerControlRowHeight())
+            btn:SetText(label)
+            local fs = btn.GetFontString and btn:GetFontString()
+            if fs then
+                Fn.SetFont(fs, GameFontNormalSmall, Fn.StatValueSize())
+                btn.text = fs
             end
-        end)
-        local text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        text:SetPoint("CENTER", 0, 0)
-        Fn.SetFont(text, GameFontNormalSmall, Fn.StatValueSize())
-        text:SetTextColor(COLOR.gold[1], COLOR.gold[2], COLOR.gold[3], 1)
-        text:SetText(label)
-        btn.text = text
+            btn:SetScript("OnEnter", function()
+                Fn.OnCardEnter()
+            end)
+            btn:SetScript("OnLeave", function()
+                Fn.OnCardLeave()
+            end)
+        else
+            btn = CreateFrame("Button", nil, stats, "BackdropTemplate")
+            btn:SetSize(width, Fn.DrawerControlRowHeight())
+            Fn.StyleMeterButton(btn, function(_, entering)
+                if entering then
+                    Fn.OnCardEnter()
+                else
+                    Fn.OnCardLeave()
+                end
+            end)
+            local text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            text:SetPoint("CENTER", 0, 0)
+            Fn.SetFont(text, GameFontNormalSmall, Fn.StatValueSize())
+            text:SetTextColor(COLOR.gold[1], COLOR.gold[2], COLOR.gold[3], 1)
+            text:SetText(label)
+            btn.text = text
+        end
         btn:EnableMouse(false)
         return btn
     end
@@ -6935,17 +7023,31 @@ function Fn.BindMoverOverlay(host, kind)
     if host.xiusMover then
         return host.xiusMover
     end
-    local overlay = CreateFrame("Frame", nil, host, "BackdropTemplate")
+    local overlay = CreateFrame("Frame", nil, host)
     overlay:SetAllPoints(host)
     overlay:SetFrameLevel((host:GetFrameLevel() or 0) + 40)
     overlay:EnableMouse(true)
-    overlay:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8",
-        edgeSize = 2,
-        insets = { left = 2, right = 2, top = 2, bottom = 2 },
-    })
-    overlay:SetBackdropColor(0.04, 0.03, 0.01, 0.28)
+    overlay.fill = overlay:CreateTexture(nil, "BACKGROUND")
+    overlay.fill:SetAllPoints()
+    overlay.fill:SetColorTexture(0.04, 0.03, 0.01, 0.28)
+    overlay.edges = {}
+    for _, side in ipairs({
+        { "TOPLEFT", "TOPRIGHT", true },
+        { "BOTTOMLEFT", "BOTTOMRIGHT", true },
+        { "TOPLEFT", "BOTTOMLEFT", false },
+        { "TOPRIGHT", "BOTTOMRIGHT", false },
+    }) do
+        local line = overlay:CreateTexture(nil, "BORDER")
+        line:SetColorTexture(0.86, 0.72, 0.34, 0.9)
+        line:SetPoint(side[1], overlay, side[1], 0, 0)
+        line:SetPoint(side[2], overlay, side[2], 0, 0)
+        if side[3] then
+            line:SetHeight(2)
+        else
+            line:SetWidth(2)
+        end
+        overlay.edges[#overlay.edges + 1] = line
+    end
     local text = overlay:CreateFontString(nil, "OVERLAY")
     text:SetPoint("CENTER", overlay, "CENTER", 0, 0)
     text:SetJustifyH("CENTER")
@@ -7083,10 +7185,34 @@ function FBT:RegisterFrameMovers()
     end
     core:RegisterMover("xp", ui.card, "XP / Rep", function(isUnlocked)
         FBT:SetFrameMovers(isUnlocked and true or false)
+    end, function()
+        local saved, defs = FBT.db, FBT.defaults
+        if saved and defs then
+            saved.point = defs.point
+            saved.relativePoint = defs.relativePoint
+            saved.x = defs.x
+            saved.y = defs.y
+            saved.width = defs.width
+        end
+        FBT:RestoreCardPosition()
+    end, function()
+        Fn.SavePosition()
     end)
     if ui.panel then
         core:RegisterMover("xpPanel", ui.panel, "XP Stats", function(isUnlocked)
             FBT:SetFrameMovers(isUnlocked and true or false)
+        end, function()
+            local saved, defs = FBT.db, FBT.defaults
+            if saved and defs then
+                saved.panelPoint = defs.panelPoint
+                saved.panelRelativePoint = defs.panelRelativePoint
+                saved.panelX = defs.panelX
+                saved.panelY = defs.panelY
+                saved.panelWidth = defs.panelWidth
+            end
+            FBT:RestorePanelPosition()
+        end, function()
+            Fn.SavePanelPosition()
         end)
     end
     if self.pendingMovers ~= nil then
@@ -7121,6 +7247,9 @@ function FBT:CreateStatsPanel()
     panel:EnableMouse(true)
     if panel.SetDontSavePosition then
         panel:SetDontSavePosition(true)
+    end
+    if panel.SetUserPlaced then
+        pcall(panel.SetUserPlaced, panel, false)
     end
     Fn.ApplyCardBackdrop(panel)
     panel:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
@@ -7207,6 +7336,9 @@ function FBT:CreateUI()
     end
     if card.SetDontSavePosition then
         card:SetDontSavePosition(true)
+    end
+    if card.SetUserPlaced then
+        pcall(card.SetUserPlaced, card, false)
     end
     Fn.ApplyCardBackdrop(card)
     -- Do not leave the card at CreateFrame's default CENTER of UIParent.
@@ -7452,16 +7584,38 @@ function Fn.OnXPUpdate(overrideLevel)
 
     -- If PLAYER_XP_UPDATE fires right as XP wraps around on level-up before UnitLevel increments,
     -- infer the level-up so lastXP/lastMax are not overwritten before PLAYER_LEVEL_UP arrives.
-    if level == lastLevel and xp < lastXP and maxXP > lastMax then
-        level = lastLevel + 1
+    if level == lastLevel and xp < lastXP and lastMax > 1 then
+        if maxXP > lastMax then
+            level = lastLevel + 1
+        else
+            -- UnitXP wrapped before UnitLevel / UnitXPMax updated; remember pre-wrap XP for PLAYER_LEVEL_UP.
+            session.preWrapXP = lastXP
+            session.preWrapMax = lastMax
+            session.preWrapAt = GetTime()
+        end
     end
 
     local deltaGained = 0
-    if level > lastLevel then
-        local gained = math.max(0, lastMax - lastXP)
+    if lastMax <= 1 or (level - lastLevel) > 1 then
+        -- Uninitialized login snapshot or multi-level jump: resync without spiking session XP.
+        session.awaitNewLevelXP = nil
+        session.preWrapXP = nil
+        session.preWrapMax = nil
+        session.preWrapAt = nil
+    elseif level > lastLevel then
+        local baseXP = lastXP
+        local baseMax = lastMax
+        if session.preWrapXP and session.preWrapMax and session.preWrapAt and (GetTime() - session.preWrapAt) < 2.0 then
+            baseXP = session.preWrapXP
+            baseMax = session.preWrapMax
+        end
+        session.preWrapXP = nil
+        session.preWrapMax = nil
+        session.preWrapAt = nil
+        local gained = math.max(0, baseMax - baseXP)
         -- Both XP and the bar max still match the pre-ding snapshot, so UnitXP
         -- has not moved to the new level yet. Count that XP on the next update.
-        if xp == lastXP and maxXP == lastMax then
+        if xp == baseXP and maxXP == baseMax then
             session.awaitNewLevelXP = true
         else
             gained = gained + math.max(0, xp)
@@ -7469,18 +7623,24 @@ function Fn.OnXPUpdate(overrideLevel)
         end
         deltaGained = gained
         session.xpEarned = (session.xpEarned or 0) + gained
-        Fn.RecordCareerXP(lastLevel, math.max(0, lastMax - lastXP), lastMax)
+        Fn.RecordCareerXP(lastLevel, math.max(0, baseMax - baseXP), baseMax)
         if not session.awaitNewLevelXP and xp > 0 then
             Fn.RecordCareerXP(level, xp, maxXP)
         end
     elseif level < lastLevel then
         session.awaitNewLevelXP = nil
+        session.preWrapXP = nil
+        session.preWrapMax = nil
+        session.preWrapAt = nil
     elseif session.awaitNewLevelXP and (xp ~= lastXP or maxXP ~= lastMax) then
         deltaGained = math.max(0, xp)
         session.xpEarned = (session.xpEarned or 0) + deltaGained
         session.awaitNewLevelXP = nil
         Fn.RecordCareerXP(level, deltaGained, maxXP)
     elseif xp > lastXP then
+        session.preWrapXP = nil
+        session.preWrapMax = nil
+        session.preWrapAt = nil
         deltaGained = xp - lastXP
         session.xpEarned = (session.xpEarned or 0) + deltaGained
         Fn.RecordCareerXP(level, deltaGained, maxXP)
@@ -7544,16 +7704,17 @@ function Fn.FactionRow(index)
             standing = nil
         end
         local header = (not Fn.ValueHidden(data.isHeader)) and data.isHeader and true or false
+        local hasRep = (not Fn.ValueHidden(data.isHeaderWithRep)) and data.isHeaderWithRep and true or false
         local watched = (not Fn.ValueHidden(data.isWatched)) and data.isWatched and true or false
         local reaction = (not Fn.ValueHidden(data.reaction)) and type(data.reaction) == "number" and data.reaction or 0
         local nextThreshold = (not Fn.ValueHidden(data.nextReactionThreshold)) and type(data.nextReactionThreshold) == "number" and data.nextReactionThreshold or nil
         local isMaxed = reaction >= 8 and standing ~= nil and nextThreshold ~= nil and standing >= nextThreshold
-        return id, standing, header, watched, isMaxed
+        return id, standing, header and not hasRep, watched, isMaxed
     end
     if not GetFactionInfo then
         return nil
     end
-    local ok, _, _, standingID, _, barMax, barValue, _, _, isHeader, _, _, isWatched, _, factionID = pcall(GetFactionInfo, index)
+    local ok, _, _, standingID, _, barMax, barValue, _, _, isHeader, _, hasRep, isWatched, _, factionID = pcall(GetFactionInfo, index)
     if not ok or Fn.ValueHidden(barValue) or Fn.ValueHidden(isHeader) or Fn.ValueHidden(factionID) then
         return nil
     end
@@ -7566,7 +7727,8 @@ function Fn.FactionRow(index)
     local reaction = (not Fn.ValueHidden(standingID)) and type(standingID) == "number" and standingID or 0
     local maxV = (not Fn.ValueHidden(barMax)) and type(barMax) == "number" and barMax or nil
     local isMaxed = reaction >= 8 and barValue ~= nil and maxV ~= nil and barValue >= maxV
-    return factionID, barValue, isHeader and true or false, (not Fn.ValueHidden(isWatched)) and isWatched and true or false, isMaxed
+    local headerOnly = (isHeader and true or false) and not ((not Fn.ValueHidden(hasRep)) and hasRep and true or false)
+    return factionID, barValue, headerOnly, (not Fn.ValueHidden(isWatched)) and isWatched and true or false, isMaxed
 end
 
 function Fn.WatchFaction(index, factionID)
@@ -7589,22 +7751,53 @@ function Fn.TrackReputationGain()
         return
     end
     local ignoreMaxed = FBT.db.autoTrackRepIgnoreExalted ~= false
-    local bestIndex, bestID
+    local bestIndex, bestID, bestDelta, bestPrev
+    bestDelta = 0
     local count = Fn.FactionTotal()
     for i = 1, count do
-        local id, standing, isHeader, isWatched, isMaxed = Fn.FactionRow(i)
-        if id and id > 0 and not isHeader and type(standing) == "number" then
-            local previous = factionStanding[id]
-            factionStanding[id] = standing
-            if S.factionScanReady and previous and standing > previous and not isWatched and not (ignoreMaxed and isMaxed) then
-                bestIndex = i
-                bestID = id
+        if not Fn.IsFactionRowInactive(i) then
+            local id, standing, isHeader, isWatched, isMaxed = Fn.FactionRow(i)
+            if id and id > 0 and not isHeader and type(standing) == "number" then
+                local previous = factionStanding[id]
+                factionStanding[id] = standing
+                if S.factionScanReady and not (ignoreMaxed and isMaxed) then
+                    local delta = 0
+                    local prevBase = previous
+                    if previous ~= nil and standing > previous then
+                        delta = standing - previous
+                    elseif previous == nil and standing > 0 then
+                        delta = standing
+                        prevBase = 0
+                    end
+                    if delta > 0 then
+                        -- Preserve pre-gain standing in session baselines so auto-switching keeps the +delta earned.
+                        if type(session.repBaselines) ~= "table" then
+                            session.repBaselines = {}
+                        end
+                        local baseKey = tostring(id) .. ":standard"
+                        if session.repBaselines[baseKey] == nil and prevBase ~= nil then
+                            session.repBaselines[baseKey] = prevBase
+                        end
+                        if not isWatched and delta > bestDelta then
+                            bestDelta = delta
+                            bestIndex = i
+                            bestID = id
+                            bestPrev = prevBase
+                        end
+                    end
+                end
             end
         end
     end
     S.factionScanReady = true
     if not bestID then
         return
+    end
+    if bestPrev ~= nil and type(session.repBaselines) == "table" then
+        local baseKey = tostring(bestID) .. ":standard"
+        if session.repBaselines[baseKey] == nil then
+            session.repBaselines[baseKey] = bestPrev
+        end
     end
     Fn.WatchFaction(bestIndex, bestID)
     S.watchedCache = nil
@@ -7635,10 +7828,21 @@ function FBT:RegisterTracking()
     f:RegisterEvent("PLAYER_REGEN_ENABLED")
     f:RegisterEvent("TIME_PLAYED_MSG")
     f:RegisterEvent("PLAYER_LOGOUT")
-    Fn.SafeRegisterEvent(f, "QUEST_LOG_UPDATE")
-    Fn.SafeRegisterEvent(f, "QUEST_ACCEPTED")
-    Fn.SafeRegisterEvent(f, "QUEST_REMOVED")
-    Fn.SafeRegisterEvent(f, "UNIT_QUEST_LOG_CHANGED")
+    local useCoreQuest = _G.XiusCore and _G.XiusCore.UseService and _G.XiusCore.RegisterCallback and _G.XiusCore:UseService("QuestCache")
+    if useCoreQuest then
+        S.questCache = useCoreQuest
+        _G.XiusCore:RegisterCallback("XIUS_QUESTLOG_UPDATED", S, function()
+            if FBT.db and FBT.db.enabled == false then
+                return
+            end
+            Fn.QueueQuestPredictionScan()
+        end)
+    else
+        Fn.SafeRegisterEvent(f, "QUEST_LOG_UPDATE")
+        Fn.SafeRegisterEvent(f, "QUEST_ACCEPTED")
+        Fn.SafeRegisterEvent(f, "QUEST_REMOVED")
+        Fn.SafeRegisterEvent(f, "UNIT_QUEST_LOG_CHANGED")
+    end
     Fn.SafeRegisterEvent(f, "UPDATE_EXHAUSTION")
     Fn.SafeRegisterEvent(f, "MAJOR_FACTION_RENOWN_LEVEL_CHANGED")
     Fn.SafeRegisterEvent(f, "EDIT_MODE_LAYOUT_UPDATED")

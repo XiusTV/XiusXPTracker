@@ -3,7 +3,7 @@
     Lifetime per-battleground Win/Loss record (account-wide).
 
     * Saved in the account-wide SavedVariable XiusXPRepTrackerDB.bgStats
-      (separate from ForeverBarTrackerDB so profile switches and the normal
+      (stored in XiusXPRepTrackerDB.bgStats so profile switches and the normal
       session "Reset" button never touch it).
     * Only shown while you are inside an active PvP battleground
       (IsInInstance() -> instanceType == "pvp").

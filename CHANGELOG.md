@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.2
+### Changed
+- Renamed SavedVariables to `XiusXPRepTrackerDB` / `XiusXPRepTrackerCharDB` (legacy `ForeverBarTracker*` names still loaded once and migrated automatically)
+- Stronger Forever secret-value guards, safer XP/Rep rate math, and multi-faction reputation session baselines
+- HUD chrome uses Xius Core `ApplyHudBackdrop` when available; font shadows and tooltip polish
+
 ## 1.7.0
 ### Added
 - **Lifetime battleground Win/Loss** — account-wide `XiusXPRepTrackerDB.bgStats` (`["Warsong Gulch"] = { wins = 0, losses = 0 }`, etc.), keyed by English map name (localized name for unknown maps)
@@ -17,7 +23,7 @@ Everything new since the GitHub **1.5.3** release (2026-11-16).
 - **Instance run timer** — `INSTANCE TIME` tracks each dungeon/raid entry separately from session time, with soft-reset / new-instance detection (`resetInstanceTimerOnEnter`)
 - **Max-level reputation fallback** — at cap, auto-picks the watched faction or the highest non-Exalted reputation (Friendship / Renown / Paragon aware)
 - **Standing badge + faction picker** — click the standing badge for AUTO (highest non-Exalted) or a manual faction; scrollable list with mousewheel on rows
-- **Career pace / Overall TTL** — per-character career XP stats (`ForeverBarTrackerCharDB`) blend into a long-term time-to-level estimate
+- **Career pace / Overall TTL** — per-character career XP stats (`XiusXPRepTrackerCharDB`) blend into a long-term time-to-level estimate
 - **Card scale** slider and richer auto-track options (ignore Exalted, only switch out of combat)
 - Dedicated **`XiusXPRepTracker_Forever.toc`** (Interface `16001`) plus modern interfaces `120100` / `120105` / `120107`
 - Addon icon texture and Xius-styled TOC title

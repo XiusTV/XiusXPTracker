@@ -29,7 +29,7 @@ FBT.defaults = {
     barStyle = "blizzard",
     -- Slim = current compact metrics; classic = original chunky proportions.
     barLayout = "slim",
-    -- Account-wide per-level TTL telemetry (## SavedVariables: ForeverBarTrackerDB).
+    -- Account-wide per-level TTL telemetry (## SavedVariables: XiusXPRepTrackerDB).
     accountLeveling = {
         characters = {},
         levelAverages = {},
@@ -49,7 +49,7 @@ FBT.defaults = {
     islandHoverDelay = 0.25,
     scale = 1,
     xpColor = { 122 / 255, 50 / 255, 201 / 255 },
-    restedColor = { 31 / 255, 139 / 255, 255 },
+    restedColor = { 31 / 255, 139 / 255, 255 / 255 },
     repColor = { 0.36, 0.70, 0.92 },
     -- EMBEDDED = stats expand on the XP/rep card (hover/click).
     -- SEPARATE = always-on movable stats box; card stays collapsed.
@@ -114,9 +114,36 @@ function FBT:GetDB()
     return self.db
 end
 
+-- One-time import from the pre-1.7.2 ForeverBarTracker* SavedVariables.
+-- Old names stay listed in the .toc for this release so WoW still loads them.
+local function MigrateLegacySavedVariables()
+    if type(XiusXPRepTrackerDB) ~= "table" then
+        XiusXPRepTrackerDB = {}
+    end
+    if type(ForeverBarTrackerDB) == "table" then
+        for key, value in pairs(ForeverBarTrackerDB) do
+            if XiusXPRepTrackerDB[key] == nil then
+                XiusXPRepTrackerDB[key] = value
+            end
+        end
+    end
+
+    if type(XiusXPRepTrackerCharDB) ~= "table" then
+        XiusXPRepTrackerCharDB = {}
+    end
+    if type(ForeverBarTrackerCharDB) == "table" then
+        for key, value in pairs(ForeverBarTrackerCharDB) do
+            if XiusXPRepTrackerCharDB[key] == nil then
+                XiusXPRepTrackerCharDB[key] = value
+            end
+        end
+    end
+end
+
 function FBT:InitDB()
-    ForeverBarTrackerDB = CopyDefaults(self.defaults, ForeverBarTrackerDB)
-    self.db = ForeverBarTrackerDB
+    MigrateLegacySavedVariables()
+    XiusXPRepTrackerDB = CopyDefaults(self.defaults, XiusXPRepTrackerDB)
+    self.db = XiusXPRepTrackerDB
     local db = self.db
     if db.statsDisplayMode ~= "SEPARATE" then
         db.statsDisplayMode = "EMBEDDED"
@@ -334,14 +361,14 @@ function FBT:InitDB()
     if type(db.scale) ~= "number" then
         db.scale = self.defaults.scale
     end
-    if type(ForeverBarTrackerCharDB) ~= "table" then
-        ForeverBarTrackerCharDB = {}
+    if type(XiusXPRepTrackerCharDB) ~= "table" then
+        XiusXPRepTrackerCharDB = {}
     end
-    if type(ForeverBarTrackerCharDB.careerLevelStats) ~= "table" then
-        ForeverBarTrackerCharDB.careerLevelStats = {}
+    if type(XiusXPRepTrackerCharDB.careerLevelStats) ~= "table" then
+        XiusXPRepTrackerCharDB.careerLevelStats = {}
     end
-    self.charDB = ForeverBarTrackerCharDB
-    self.careerLevelStats = ForeverBarTrackerCharDB.careerLevelStats
+    self.charDB = XiusXPRepTrackerCharDB
+    self.careerLevelStats = XiusXPRepTrackerCharDB.careerLevelStats
 
     -- Account-wide leveling telemetry lives on the ## SavedVariables table.
     if type(db.accountLeveling) ~= "table" then
@@ -413,22 +440,22 @@ function FBT:InitDB()
         end
         XiusUIDB.xprep = self.db
     end
-    ForeverBarTrackerDB = self.db
+    XiusXPRepTrackerDB = self.db
 end
 
--- Keep ForeverBarTrackerDB, XiusUIDB.xprep, and FBT.db aliased after profile switches.
+-- Keep XiusXPRepTrackerDB, XiusUIDB.xprep, and FBT.db aliased after profile switches.
 function FBT:SyncProfileDB()
     if type(XiusUIDB) == "table" and type(XiusUIDB.xprep) == "table" then
         if self.db ~= XiusUIDB.xprep then
             self.db = XiusUIDB.xprep
         end
-        if ForeverBarTrackerDB ~= XiusUIDB.xprep then
-            ForeverBarTrackerDB = XiusUIDB.xprep
+        if XiusXPRepTrackerDB ~= XiusUIDB.xprep then
+            XiusXPRepTrackerDB = XiusUIDB.xprep
         end
-    elseif type(ForeverBarTrackerDB) == "table" then
-        self.db = ForeverBarTrackerDB
+    elseif type(XiusXPRepTrackerDB) == "table" then
+        self.db = XiusXPRepTrackerDB
         if type(XiusUIDB) == "table" then
-            XiusUIDB.xprep = ForeverBarTrackerDB
+            XiusUIDB.xprep = XiusXPRepTrackerDB
         end
     end
     if type(self.db) == "table" then
@@ -540,12 +567,12 @@ function FBT:NotifySettingsChanged(key)
 end
 
 function FBT:ResetCareerStats()
-    if type(ForeverBarTrackerCharDB) ~= "table" then
-        ForeverBarTrackerCharDB = {}
+    if type(XiusXPRepTrackerCharDB) ~= "table" then
+        XiusXPRepTrackerCharDB = {}
     end
-    ForeverBarTrackerCharDB.careerLevelStats = {}
-    self.charDB = ForeverBarTrackerCharDB
-    self.careerLevelStats = ForeverBarTrackerCharDB.careerLevelStats
+    XiusXPRepTrackerCharDB.careerLevelStats = {}
+    self.charDB = XiusXPRepTrackerCharDB
+    self.careerLevelStats = XiusXPRepTrackerCharDB.careerLevelStats
     if self.OnCareerStatsReset then
         self:OnCareerStatsReset()
     end
@@ -553,7 +580,7 @@ function FBT:ResetCareerStats()
 end
 
 function FBT:Print(msg)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffXius XP/Rep Tracker|r: " .. tostring(msg))
+    DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius XP/Rep Tracker]|r " .. tostring(msg))
 end
 
 function FBT:OpenOptions()

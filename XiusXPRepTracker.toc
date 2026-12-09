@@ -1,11 +1,11 @@
 ## Interface: 120100, 120105, 120107, 16001
-## Title: |cffd4a85aXius|r |cff66e0a3XP/Rep Tracker|r
+## Title: |cffFFD100Xius|r XP/Rep Tracker
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
 ## Notes: HUD card for XP, reputation, and session stats. Type /xxp
 ## Author: Xius
-## Version: 1.7.1
-## SavedVariables: ForeverBarTrackerDB, XiusXPRepTrackerDB
-## SavedVariablesPerCharacter: ForeverBarTrackerCharDB
+## Version: 1.7.2
+## SavedVariables: XiusXPRepTrackerDB, ForeverBarTrackerDB
+## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB, ForeverBarTrackerCharDB
 ## AllowLoadGameType: standard, forever, camelot
 ## Category: User Interface
 ## Group: XiusCore
