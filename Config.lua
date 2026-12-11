@@ -584,28 +584,56 @@ function FBT:Print(msg)
 end
 
 function FBT:OpenOptions()
-    if InCombatLockdown and InCombatLockdown() then
-        self:Print("Cannot open settings during combat.")
-        return
-    end
-    local Lib = _G.XiusCoreSettingsLib
-    if not Lib then
-        return
-    end
-    if Lib.OpenModule then
-        Lib:OpenModule("XPRep")
-        if C_Timer and C_Timer.After and self.NudgePanelClearOfOptions then
-            C_Timer.After(0, function()
-                FBT:NudgePanelClearOfOptions()
-            end)
-        elseif self.NudgePanelClearOfOptions then
-            self:NudgePanelClearOfOptions()
+    local function openNow()
+        local Lib = _G.XiusCoreSettingsLib
+        if not Lib then
+            return
         end
+        if Lib.OpenModule then
+            Lib:OpenModule("XPRep")
+            if C_Timer and C_Timer.After and self.NudgePanelClearOfOptions then
+                C_Timer.After(0, function()
+                    FBT:NudgePanelClearOfOptions()
+                end)
+            elseif self.NudgePanelClearOfOptions then
+                self:NudgePanelClearOfOptions()
+            end
+            return
+        end
+        if Lib.Open then
+            Lib:Open("XPRep")
+        end
+    end
+    local locked = false
+    if InCombatLockdown then
+        local ok, value = pcall(InCombatLockdown)
+        locked = (not ok) or (value == true)
+    end
+    if locked then
+        self:Print("Options open after combat.")
+        local core = _G.XiusCore
+        local gate = core and core.UseService and core:UseService("CombatGate")
+        if gate and gate.Defer then
+            gate:Defer("xxp-open-options", openNow)
+            return
+        end
+        if not self._openRegen then
+            local regen = CreateFrame("Frame")
+            regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+            regen:SetScript("OnEvent", function(selfFrame)
+                if self._openPending then
+                    self._openPending = nil
+                    openNow()
+                end
+                selfFrame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            end)
+            self._openRegen = regen
+        end
+        self._openPending = true
+        self._openRegen:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
     end
-    if Lib.Open then
-        Lib:Open("XPRep")
-    end
+    openNow()
 end
 
 function FBT:HandleSlash(msg)

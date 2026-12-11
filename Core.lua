@@ -3253,6 +3253,7 @@ function FBT:ShowTooltip(owner, titleText, bodyText, bodyWidth, beside)
     if not owner or not GameTooltip then
         return
     end
+    -- Prefer left of the owner for bar tips; flip right only near the screen edge.
     local anchor = "ANCHOR_TOP"
     if beside then
         local ownerLeft = owner.GetLeft and owner:GetLeft()
@@ -3262,9 +3263,10 @@ function FBT:ShowTooltip(owner, titleText, bodyText, bodyWidth, beside)
             anchor = "ANCHOR_LEFT"
         end
     end
-    local ui = _G.XiusCore and _G.XiusCore.UI
-    if ui and ui.ShowTooltip then
-        ui.ShowTooltip(owner, titleText or "", bodyText, anchor)
+    -- XiusCore.UI.ShowTooltip(owner, anchor, title, body) — anchor is 2nd, not last.
+    local coreUI = _G.XiusCore and _G.XiusCore.UI
+    if coreUI and coreUI.ShowTooltip then
+        coreUI.ShowTooltip(owner, anchor, titleText or "", bodyText)
         return
     end
     GameTooltip:SetOwner(owner, anchor)
@@ -3274,7 +3276,12 @@ function FBT:ShowTooltip(owner, titleText, bodyText, bodyWidth, beside)
             GameTooltip:AddLine(line, 0.92, 0.92, 0.92, true)
         end
     end
-    GameTooltip:Show()
+    local core = _G.XiusCore
+    if core and core.SafeTooltipShow then
+        core:SafeTooltipShow(GameTooltip)
+    else
+        GameTooltip:Show()
+    end
 end
 
 local factionMenu
@@ -3712,6 +3719,11 @@ function Fn.ToggleFactionPicker(owner)
 end
 
 function FBT:HideTooltip()
+    local coreUI = _G.XiusCore and _G.XiusCore.UI
+    if coreUI and coreUI.HideTooltip then
+        coreUI.HideTooltip()
+        return
+    end
     if GameTooltip then
         GameTooltip:Hide()
     end

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.3
+### Fixed
+- XP/Rep bar tooltips no longer show literal `ANCHOR_LEFT` text — `XiusCore.UI.ShowTooltip` now receives `(owner, anchor, title, body)` in the correct order
+- Options open is deferred safely through combat when needed
+
 ## 1.7.2
 ### Changed
 - Renamed SavedVariables to `XiusXPRepTrackerDB` / `XiusXPRepTrackerCharDB` (legacy `ForeverBarTracker*` names still loaded once and migrated automatically)
