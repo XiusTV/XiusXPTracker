@@ -1,2 +1,6 @@
-required-dependencies:
-  - xius-core
+package-as: XiusXPRepTracker
+
+ignore:
+  - .github
+  - .gitignore
+  - "*.zip"

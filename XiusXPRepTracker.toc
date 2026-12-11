@@ -1,4 +1,4 @@
-## Interface: 120100, 120105, 120107, 16001
+## Interface: 11508, 20505, 16001
 ## Title: |cffFFD100Xius|r XP/Rep Tracker
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
 ## Notes: HUD card for XP, reputation, and session stats. Type /xxp
