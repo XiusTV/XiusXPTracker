@@ -92,8 +92,6 @@ local function CopyDefault(value)
 end
 
 local function BuildGeneralTab(api, db, Apply, Bool)
-    api:AddNote("Replaces the default XP/rep bar with a movable HUD card. Use Unlock Frames in /xius to move it.")
-
     api:AddSection("Card")
     Bool("enabled", "Enable XP and reputation card", "Shows or hides the XP/rep card and the separate stats box.")
     api:AddDropdown("Chrome style", BAR_STYLE_ITEMS, function()
@@ -267,7 +265,6 @@ local function BuildXPRepTab(api, db, Apply, Bool)
     ColorRow("Reputation bar color", "repColor", FBT.defaults.repColor)
 
     api:AddSection("Quest Log Predictions")
-    api:AddNote("Overlays on the XP and reputation bars estimate progress if you turn in quests from your log. Completed fill is a solid segment; the marker line shows all log quests. Hover a bar for totals.")
     Bool("showQuestXPFill", "Show completed quests XP fill", "Emerald segment after your current XP showing completed quest turn-in XP.")
     Bool("showQuestXPMark", "Show all log quests XP marker line", "Gold vertical marker at current XP plus every quest in your log.")
     Bool("showQuestRepFill", "Show completed quests reputation fill", "Cyan segment after your current reputation for completed quests that reward the watched faction.")
@@ -282,13 +279,11 @@ local function BuildXPRepTab(api, db, Apply, Bool)
     Bool("resetInstanceTimerOnEnter", "Restart instance timer on each new entry / reset", "Starts a fresh INSTANCE TIME clock whenever you enter a different dungeon, raid, or soft-reset instance.")
 
     api:AddSection("Session Stats Display")
-    api:AddNote("Disabled metrics hide in the stats area (card or separate box). All are on by default.")
     for i = 1, #TRACKED_STATS do
         Bool(TRACKED_STATS[i][1], TRACKED_STATS[i][2])
     end
 
     api:AddSection("Battleground Record")
-    api:AddNote("While you are inside a PvP battleground, the card shows that map's lifetime Win/Loss record (BG RECORD / BG WIN % replace the REP slots, plus a short readout on the bar). Hover it for a breakdown of every battleground. Records are account-wide and are NOT cleared by Reset Session. Chat: /xxp bg to list, /xxp resetbg to clear.")
     api:AddButtonGroup({
         type = "buttonGroup",
         width = 150,
@@ -308,7 +303,6 @@ local function BuildXPRepTab(api, db, Apply, Bool)
     })
 
     api:AddSection("Overall TTL History")
-    api:AddNote("TTL OVERALL is this character's lifetime average: (XP left this level) ÷ (total lifetime XP ÷ total /played). It persists across Reset, /reload, and relog. Hover for Lifetime XP, Played, and Life XP/Hr.")
     api:AddButtonGroup({
         type = "buttonGroup",
         width = 150,
