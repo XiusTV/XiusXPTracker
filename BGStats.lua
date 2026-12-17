@@ -659,6 +659,14 @@ end
 -- Events
 ------------------------------------------------------------------------
 
+function BG:OnZoneChanged()
+    self:UpdateState()
+    -- Only re-arm when no result is on screen, so the scoreboard cannot double count.
+    if self:GetWinner() == nil then
+        self.recorded = false
+    end
+end
+
 function BG:OnEvent(event, ...)
     if event == "PLAYER_ENTERING_WORLD" then
         self.enteredAt = GetTime()
@@ -678,11 +686,7 @@ function BG:OnEvent(event, ...)
             end)
         end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
-        self:UpdateState()
-        -- Only re-arm when no result is on screen, so the scoreboard cannot double count.
-        if self:GetWinner() == nil then
-            self.recorded = false
-        end
+        self:OnZoneChanged()
     elseif event == "PVP_MATCH_COMPLETE" then
         local eventWinner = ...
         self:TryRecordResult(eventWinner)
@@ -704,7 +708,12 @@ function BG:Initialize()
 
     local f = CreateFrame("Frame")
     f:RegisterEvent("PLAYER_ENTERING_WORLD")
-    f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    local core = _G.XiusCore
+    if type(core) == "table" and type(core.RegisterCallback) == "function" then
+        core:RegisterCallback("XIUS_ZONE_UPDATED", BG, BG.OnZoneChanged)
+    else
+        f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    end
     f:RegisterEvent("UPDATE_BATTLEFIELD_STATUS")
     Fn.SafeRegisterEvent(f, "PVP_MATCH_COMPLETE")
     f:SetScript("OnEvent", function(_, event, ...)

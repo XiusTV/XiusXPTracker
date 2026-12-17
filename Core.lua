@@ -484,6 +484,22 @@ function Fn.ValueHidden(v)
     if v == nil then
         return false
     end
+    local sv = S.secrets
+    if sv == nil then
+        local core = _G.XiusCore
+        if type(core) == "table" and type(core.UseService) == "function" then
+            sv = core:UseService("SecretValue") or false
+        else
+            sv = false
+        end
+        S.secrets = sv
+    end
+    if sv then
+        if type(v) == "table" then
+            return sv:IsSecretTable(v)
+        end
+        return sv:IsSecret(v)
+    end
     -- Forever can throw from secret APIs; treat failure as hidden so XP/rep
     -- math never operates on restricted combat numbers.
     if issecretvalue then
@@ -1875,10 +1891,10 @@ function Fn.GetPlayerClassInfo()
     if UnitClass then
         local ok, localized, file = pcall(UnitClass, "player")
         if ok then
-            if type(file) == "string" then
+            if not Fn.ValueHidden(file) and type(file) == "string" then
                 classFile = file
             end
-            if type(localized) == "string" then
+            if not Fn.ValueHidden(localized) and type(localized) == "string" then
                 className = localized
             end
         end
@@ -3825,7 +3841,7 @@ function Fn.CreateThinBar(parent, height)
     local pulse = CreateFrame("Frame", nil, holder)
     pulse:Hide()
     pulse:SetScript("OnUpdate", function(self, elapsed)
-        if Fn.ValueHidden(elapsed) or type(elapsed) ~= "number" then
+        if type(elapsed) ~= "number" or Fn.ValueHidden(elapsed) then
             return
         end
         local h = self._holder
@@ -5137,6 +5153,9 @@ function Fn.ShouldShowEmbeddedStats()
 end
 
 function Fn.AnimOnUpdate(self, elapsed)
+    if Fn.ValueHidden(elapsed) or type(elapsed) ~= "number" then
+        return
+    end
     if ui.moving and IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
         Fn.OnCardDragStop()
     end
@@ -7826,6 +7845,39 @@ function Fn.SafeRegisterEvent(frame, eventName)
     end
 end
 
+function Fn.OnZoneUpdated()
+    if FBT.db and FBT.db.enabled == false then
+        return
+    end
+    Fn.SyncInstanceRunTimer()
+    FBT:RequestRefresh(true)
+end
+
+function Fn.OnCombatEnter()
+    if FBT.db and FBT.db.enabled == false then
+        return
+    end
+    Fn.MarkCareerActivity()
+end
+
+function Fn.OnCombatLeave()
+    if FBT.db and FBT.db.enabled == false then
+        return
+    end
+    Fn.MarkCareerActivity()
+    if S.pendingLayout then
+        S.pendingLayout = false
+        if FBT.ApplyScale then
+            FBT:ApplyScale()
+        end
+        FBT:RestoreCardPosition()
+        if Fn.IsSeparateStatsMode() then
+            FBT:RestorePanelPosition()
+        end
+    end
+    FBT:HideBlizzardTrackingBars(true)
+end
+
 function FBT:RegisterTracking()
     local f = CreateFrame("Frame")
     f:RegisterEvent("PLAYER_XP_UPDATE")
@@ -7836,14 +7888,23 @@ function FBT:RegisterTracking()
     f:RegisterEvent("QUEST_TURNED_IN")
     f:RegisterEvent("PLAYER_ENTERING_WORLD")
     f:RegisterEvent("PLAYER_UPDATE_RESTING")
-    f:RegisterEvent("PLAYER_REGEN_DISABLED")
-    f:RegisterEvent("PLAYER_REGEN_ENABLED")
     f:RegisterEvent("TIME_PLAYED_MSG")
     f:RegisterEvent("PLAYER_LOGOUT")
-    local useCoreQuest = _G.XiusCore and _G.XiusCore.UseService and _G.XiusCore.RegisterCallback and _G.XiusCore:UseService("QuestCache")
+    local core = _G.XiusCore
+    local useCoreBus = type(core) == "table" and type(core.RegisterCallback) == "function"
+    if useCoreBus then
+        core:RegisterCallback("XIUS_COMBAT_ENTER", S, Fn.OnCombatEnter)
+        core:RegisterCallback("XIUS_COMBAT_LEAVE", S, Fn.OnCombatLeave)
+        core:RegisterCallback("XIUS_ZONE_UPDATED", S, Fn.OnZoneUpdated)
+    else
+        f:RegisterEvent("PLAYER_REGEN_DISABLED")
+        f:RegisterEvent("PLAYER_REGEN_ENABLED")
+        Fn.SafeRegisterEvent(f, "ZONE_CHANGED_NEW_AREA")
+    end
+    local useCoreQuest = useCoreBus and core.UseService and core:UseService("QuestCache")
     if useCoreQuest then
         S.questCache = useCoreQuest
-        _G.XiusCore:RegisterCallback("XIUS_QUESTLOG_UPDATED", S, function()
+        core:RegisterCallback("XIUS_QUESTLOG_UPDATED", S, function()
             if FBT.db and FBT.db.enabled == false then
                 return
             end
@@ -7859,7 +7920,6 @@ function FBT:RegisterTracking()
     Fn.SafeRegisterEvent(f, "MAJOR_FACTION_RENOWN_LEVEL_CHANGED")
     Fn.SafeRegisterEvent(f, "EDIT_MODE_LAYOUT_UPDATED")
     Fn.SafeRegisterEvent(f, "UPDATE_INSTANCE_INFO")
-    Fn.SafeRegisterEvent(f, "ZONE_CHANGED_NEW_AREA")
     f:SetScript("OnEvent", function(_, event, ...)
         -- Soft-disable: keep PEW/LOGOUT/TIME_PLAYED for SV integrity; skip UI/session work.
         if FBT.db and FBT.db.enabled == false
@@ -7980,21 +8040,10 @@ function FBT:RegisterTracking()
             end
             FBT:StartSession()
         elseif event == "PLAYER_REGEN_DISABLED" then
-            Fn.MarkCareerActivity()
-        elseif event == "PLAYER_REGEN_ENABLED" or event == "EDIT_MODE_LAYOUT_UPDATED" then
-            if event == "PLAYER_REGEN_ENABLED" then
-                Fn.MarkCareerActivity()
-            end
-            if event == "PLAYER_REGEN_ENABLED" and S.pendingLayout then
-                S.pendingLayout = false
-                if FBT.ApplyScale then
-                    FBT:ApplyScale()
-                end
-                FBT:RestoreCardPosition()
-                if Fn.IsSeparateStatsMode() then
-                    FBT:RestorePanelPosition()
-                end
-            end
+            Fn.OnCombatEnter()
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            Fn.OnCombatLeave()
+        elseif event == "EDIT_MODE_LAYOUT_UPDATED" then
             FBT:HideBlizzardTrackingBars(true)
         end
     end)
