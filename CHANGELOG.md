@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0
+
+### Changed
+- Removed legacy pre-1.7.2 SavedVariables migration code from `Config.lua`.
+- Updated TOC metadata and documentation.
+
 ## 1.7.3
 ### Fixed
 - XP/Rep bar tooltips no longer show literal `ANCHOR_LEFT` text — `XiusCore.UI.ShowTooltip` now receives `(owner, anchor, title, body)` in the correct order
@@ -7,7 +13,7 @@
 
 ## 1.7.2
 ### Changed
-- Renamed SavedVariables to `XiusXPRepTrackerDB` / `XiusXPRepTrackerCharDB` (legacy `ForeverBarTracker*` names still loaded once and migrated automatically)
+- Renamed SavedVariables to `XiusXPRepTrackerDB` / `XiusXPRepTrackerCharDB`
 - Stronger Forever secret-value guards, safer XP/Rep rate math, and multi-faction reputation session baselines
 - HUD chrome uses Xius Core `ApplyHudBackdrop` when available; font shadows and tooltip polish
 

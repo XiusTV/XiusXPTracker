@@ -3,15 +3,13 @@
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
 ## Notes: HUD card for XP, reputation, and session stats. Type /xxp
 ## Author: Xius
-## Version: 1.8.0
-## SavedVariables: XiusXPRepTrackerDB, ForeverBarTrackerDB
-## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB, ForeverBarTrackerCharDB
-## AllowLoadGameType: forever, camelot
+## Version: 1.9.0
+## SavedVariables: XiusXPRepTrackerDB
+## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB
 ## Category: User Interface
 ## Group: XiusCore
 ## Dependencies: XiusCore
 ## X-Part-Of: XiusCore
-## ExcludeLoadGameType: classic
 
 Config.lua
 Core.lua

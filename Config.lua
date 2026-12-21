@@ -114,29 +114,12 @@ function FBT:GetDB()
     return self.db
 end
 
--- One-time import from the pre-1.7.2 ForeverBarTracker* SavedVariables.
--- Old names stay listed in the .toc for this release so WoW still loads them.
 local function MigrateLegacySavedVariables()
     if type(XiusXPRepTrackerDB) ~= "table" then
         XiusXPRepTrackerDB = {}
     end
-    if type(ForeverBarTrackerDB) == "table" then
-        for key, value in pairs(ForeverBarTrackerDB) do
-            if XiusXPRepTrackerDB[key] == nil then
-                XiusXPRepTrackerDB[key] = value
-            end
-        end
-    end
-
     if type(XiusXPRepTrackerCharDB) ~= "table" then
         XiusXPRepTrackerCharDB = {}
-    end
-    if type(ForeverBarTrackerCharDB) == "table" then
-        for key, value in pairs(ForeverBarTrackerCharDB) do
-            if XiusXPRepTrackerCharDB[key] == nil then
-                XiusXPRepTrackerCharDB[key] = value
-            end
-        end
     end
 end
 
