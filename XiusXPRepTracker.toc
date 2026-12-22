@@ -3,7 +3,7 @@
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
 ## Notes: HUD card for XP, reputation, and session stats. Type /xxp
 ## Author: Xius
-## Version: 1.9.0
+## Version: 1.9.1
 ## SavedVariables: XiusXPRepTrackerDB
 ## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB
 ## Category: User Interface

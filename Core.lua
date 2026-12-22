@@ -285,6 +285,7 @@ end
 function Fn.MeasureHeaderTextHeight()
     local size = Fn.BarTextSize()
     local measured = 0
+    local ui = ns.UI
     if ui and ui.leftLabel and ui.leftLabel.GetStringHeight then
         local h = ui.leftLabel:GetStringHeight()
         if not (Fn.ValueHidden and Fn.ValueHidden(h)) and type(h) == "number" and h > 0 then
@@ -480,6 +481,7 @@ local suppressedChatFrames = {}
 ns.Data.factionStanding = factionStanding
 ns.Data.watchedInfoTable = watchedInfoTable
 
+---@secret-guard v is-secret
 function Fn.ValueHidden(v)
     if v == nil then
         return false
@@ -1681,20 +1683,24 @@ end
 function Fn.IsPlayerAFKOrIdle(now)
     if UnitIsAFK then
         local ok, afk = pcall(UnitIsAFK, "player")
-        if ok and not Fn.ValueHidden(afk) and afk then
-            return true
+        if ok and canaccessvalue(afk) then
+            if afk then
+                return true
+            end
         end
     end
     if GetUnitSpeed then
         local ok, speed = pcall(GetUnitSpeed, "player")
-        if ok and not Fn.ValueHidden(speed) and type(speed) == "number" and speed > 0 then
-            S.careerLastActivityAt = now
-            return false
+        if ok and canaccessvalue(speed) then
+            if type(speed) == "number" and speed > 0 then
+                S.careerLastActivityAt = now
+                return false
+            end
         end
     end
     if IsPlayerMoving then
         local ok, moving = pcall(IsPlayerMoving)
-        if ok and not Fn.ValueHidden(moving) and moving then
+        if ok and canaccessvalue(moving) and moving then
             S.careerLastActivityAt = now
             return false
         end
@@ -1846,10 +1852,14 @@ function Fn.GetPlayerIdentity()
     local first, second = nil, nil
     if UnitName then
         local ok, a, b = pcall(UnitName, "player")
-        if ok and not Fn.ValueHidden(a) and type(a) == "string" and a ~= "" then
-            first = a
-            if not Fn.ValueHidden(b) and type(b) == "string" and b ~= "" then
-                second = b
+        if ok and canaccessvalue(a) then
+            if type(a) == "string" and a ~= "" then
+                first = a
+                if canaccessvalue(b) then
+                    if type(b) == "string" and b ~= "" then
+                        second = b
+                    end
+                end
             end
         end
     end
@@ -1859,8 +1869,10 @@ function Fn.GetPlayerIdentity()
     local display = first
     if GetUnitName then
         local ok, full = pcall(GetUnitName, "player")
-        if ok and not Fn.ValueHidden(full) and type(full) == "string" and full ~= "" then
-            display = full
+        if ok and canaccessvalue(full) and type(full) == "string" then
+            if full ~= "" then
+                display = full
+            end
         end
     end
     local surname, realm
