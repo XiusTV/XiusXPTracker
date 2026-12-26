@@ -3191,14 +3191,15 @@ function FBT:ApplyBarColors()
     end
 end
 
-function Fn.PaintFrameChrome(frame, minimal)
+function Fn.PaintFrameChrome(frame)
     if not frame or not frame.SetBackdrop then
         return
     end
-    if minimal then
-        frame:SetBackdrop(MINIMAL_BACKDROP)
-        frame:SetBackdropColor(0.07, 0.07, 0.08, 0.9)
-        frame:SetBackdropBorderColor(0.22, 0.22, 0.25, 1)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.ApplyFrameTheme then
+        lib:ApplyFrameTheme(frame, "compact")
+    elseif lib and lib.ApplyTheme then
+        lib:ApplyTheme(frame, "hud")
     else
         Fn.ApplyCardBackdrop(frame)
     end
@@ -3215,11 +3216,20 @@ function Fn.ShowFrameShadow(frame, shown)
 end
 
 function FBT:ApplyChrome()
-    local minimal = self.db and self.db.barStyle == "minimal"
-    Fn.PaintFrameChrome(ui.card, minimal)
-    Fn.PaintFrameChrome(ui.panel, minimal)
-    Fn.ShowFrameShadow(ui.card, not minimal)
-    Fn.ShowFrameShadow(ui.panel, not minimal)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    local classic = lib and lib.IsClassicTheme and lib:IsClassicTheme() or false
+    Fn.PaintFrameChrome(ui.card)
+    Fn.PaintFrameChrome(ui.panel)
+    Fn.ShowFrameShadow(ui.card, classic)
+    Fn.ShowFrameShadow(ui.panel, classic)
+    if lib and lib.ApplyStatusBarTheme then
+        if ui.xpBar and ui.xpBar.bar then
+            lib:ApplyStatusBarTheme(ui.xpBar.bar)
+        end
+        if ui.repBar and ui.repBar.bar then
+            lib:ApplyStatusBarTheme(ui.repBar.bar)
+        end
+    end
     self:ApplyBarColors()
     if ui.xpBar and ui.xpBar.LayoutTicks then
         ui.xpBar:LayoutTicks()
@@ -3269,7 +3279,13 @@ function Fn.StyleMeterButton(btn, hover)
             self:SetBackdropColor(0.06, 0.06, 0.08, 0.92)
         end
         if self.SetBackdropBorderColor then
-            self:SetBackdropBorderColor(0.86, 0.72, 0.34, 0.95)
+            local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+            local classic = lib and lib.IsClassicTheme and lib:IsClassicTheme() or false
+            if classic then
+                self:SetBackdropBorderColor(0.86, 0.72, 0.34, 0.95)
+            else
+                self:SetBackdropBorderColor(0.29, 0.29, 0.31, 0.95)
+            end
         end
         if hover then
             hover(self, false)

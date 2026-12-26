@@ -21,10 +21,10 @@ end
 
 FBT.ADDON = ADDON
 FBT.TITLE = "Xius XP/Rep Tracker"
-FBT.DB_VERSION = 22
+FBT.DB_VERSION = 23
 
 FBT.defaults = {
-    dbVersion = 22,
+    dbVersion = 23,
     enabled = true,
     barStyle = "blizzard",
     -- Slim = current compact metrics; classic = original chunky proportions.
@@ -73,6 +73,14 @@ FBT.defaults = {
     showQTL = true,
     showGoldSession = true,
     showGoldHour = true,
+    showFarmGPH = true,
+    showFarmLoot = false,
+    farmAutoStartDungeon = false,
+    farmVendorButton = true,
+    farmVendorGreys = true,
+    farmLootSort = "value",
+    farmGoldGoal = 0,
+    farmLootCap = 40,
     showRested = true,
     showRepSession = true,
     showRepHour = true,
@@ -305,12 +313,38 @@ function FBT:InitDB()
         end
         db.dbVersion = 22
     end
+    if version < 23 then
+        if db.showFarmGPH == nil then
+            db.showFarmGPH = true
+        end
+        if db.showFarmLoot == nil then
+            db.showFarmLoot = false
+        end
+        if db.farmAutoStartDungeon == nil then
+            db.farmAutoStartDungeon = false
+        end
+        if db.farmVendorButton == nil then
+            db.farmVendorButton = true
+        end
+        if db.farmVendorGreys == nil then
+            db.farmVendorGreys = true
+        end
+        if db.farmLootSort ~= "newest" then
+            db.farmLootSort = "value"
+        end
+        if type(db.farmGoldGoal) ~= "number" then
+            db.farmGoldGoal = 0
+        end
+        if type(db.farmLootCap) ~= "number" then
+            db.farmLootCap = 40
+        end
+        db.dbVersion = 23
+    end
     if db.enabled == nil then
         db.enabled = true
     end
-    if db.barStyle ~= "minimal" then
-        db.barStyle = "blizzard"
-    end
+    -- Chrome style is now centralized under Xius Core -> General (UI Style); migrate legacy values.
+    db.barStyle = "blizzard"
     if db.barLayout ~= "classic" then
         db.barLayout = "slim"
     end
@@ -349,6 +383,9 @@ function FBT:InitDB()
     end
     if type(XiusXPRepTrackerCharDB.careerLevelStats) ~= "table" then
         XiusXPRepTrackerCharDB.careerLevelStats = {}
+    end
+    if type(XiusXPRepTrackerCharDB.farm) ~= "table" then
+        XiusXPRepTrackerCharDB.farm = {}
     end
     self.charDB = XiusXPRepTrackerCharDB
     self.careerLevelStats = XiusXPRepTrackerCharDB.careerLevelStats
@@ -401,6 +438,31 @@ function FBT:InitDB()
     if db.showQuestRepMark == nil then
         db.showQuestRepMark = true
     end
+    if db.showFarmGPH == nil then
+        db.showFarmGPH = true
+    end
+    if db.showFarmLoot == nil then
+        db.showFarmLoot = false
+    end
+    if db.farmAutoStartDungeon == nil then
+        db.farmAutoStartDungeon = false
+    end
+    if db.farmVendorButton == nil then
+        db.farmVendorButton = true
+    end
+    if db.farmVendorGreys == nil then
+        db.farmVendorGreys = true
+    end
+    if db.farmLootSort ~= "newest" then
+        db.farmLootSort = "value"
+    end
+    if type(db.farmGoldGoal) ~= "number" or db.farmGoldGoal < 0 then
+        db.farmGoldGoal = 0
+    end
+    if type(db.farmLootCap) ~= "number" then
+        db.farmLootCap = 40
+    end
+    db.farmLootCap = math.max(8, math.min(60, math.floor(db.farmLootCap)))
     db.width = math.max(500, math.min(1200, db.width))
     db.panelWidth = math.max(280, math.min(520, db.panelWidth))
     db.cardHeight = math.max(6, math.min(28, db.cardHeight))
@@ -508,6 +570,15 @@ function FBT:SyncProfileDB()
                 db.showQuestRepMark = true
             end
             db.dbVersion = 22
+        end
+        if version < 23 then
+            if db.showFarmGPH == nil then
+                db.showFarmGPH = true
+            end
+            if db.showFarmLoot == nil then
+                db.showFarmLoot = false
+            end
+            db.dbVersion = 23
         end
         if db.barLayout ~= "classic" then
             db.barLayout = "slim"
@@ -644,6 +715,30 @@ function FBT:HandleSlash(msg)
         if self.ResetSession then
             self:ResetSession()
         end
+    elseif msg == "farm" or msg == "gph" then
+        if self.PrintFarmStatus then
+            self:PrintFarmStatus()
+        end
+    elseif msg == "farm start" or msg == "gph start" then
+        if self.StartFarmSession then
+            self:StartFarmSession()
+        end
+    elseif msg == "farm pause" or msg == "gph pause" then
+        if self.PauseFarmSession then
+            self:PauseFarmSession()
+        end
+    elseif msg == "farm resume" or msg == "gph resume" then
+        if self.ResumeFarmSession then
+            self:ResumeFarmSession()
+        end
+    elseif msg == "farm new" or msg == "gph new" then
+        if self.NewFarmSession then
+            self:NewFarmSession()
+        end
+    elseif msg == "farm reset" or msg == "gph reset" then
+        if self.ResetFarmSession then
+            self:ResetFarmSession()
+        end
     elseif msg == "resetbg" or msg == "bg reset" or msg == "bgreset" then
         if self.ResetBGStats then
             self:ResetBGStats()
@@ -661,7 +756,7 @@ function FBT:HandleSlash(msg)
             self:Print("Card and stats box unlocked. Use Unlock Frames in /xius to move.")
         end
     else
-        self:Print("Commands: /xxp config  |  /xxp lock  |  /xxp unlock  |  /xxp panel  |  /xxp reset  |  /xxp bg  |  /xxp resetbg")
+        self:Print("Commands: /xxp config  |  /xxp lock  |  /xxp unlock  |  /xxp panel  |  /xxp reset  |  /xxp farm  |  /xxp bg  |  /xxp resetbg")
     end
 end
 

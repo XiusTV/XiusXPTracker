@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.0
+
+### Added
+- Farm session tracking with safe gold, estimated loot value, Gold/Hr, and a compact GPH row on the expanding tracker.
+- Hover breakdown for safe gold, estimated loot, session time, optional gold-goal ETA, and hourly instance count with drop-off countdown.
+- Right-click farm menu plus `/xius` → XP & Rep → Farm / GPH controls for Start, Pause, Resume, New Session, and Reset.
+- Session loot list with value/newest sort, item tooltips, and per-item Auto / Vendor Only / Custom Price modes.
+- Rolling 5-instances-per-hour lockout, dungeon personal-best timer, last-30 session history, and typical-run medians after repeated clears.
+- Optional merchant Sell Session helper that vendors this session's flagged loot and leaves higher-value items in bags.
+- Active farm session state persists across reload, logout, and character swaps.
+
 ## 1.9.0
 
 ### Changed

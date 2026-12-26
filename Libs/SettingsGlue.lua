@@ -22,11 +22,7 @@ end
 local SUB_TABS = {
     { id = "general", text = "General", width = 104 },
     { id = "xprep", text = "XP & Reputation", width = 148 },
-}
-
-local BAR_STYLE_ITEMS = {
-    { value = "blizzard", text = "Blizzard Modern" },
-    { value = "minimal", text = "Minimal Dark" },
+    { id = "farm", text = "Farm / GPH", width = 118 },
 }
 
 local BAR_LAYOUT_ITEMS = {
@@ -43,6 +39,11 @@ local GROWTH_DIRECTION_ITEMS = {
 local EXPAND_TRIGGER_ITEMS = {
     { value = "HOVER", text = "Hover" },
     { value = "CLICK", text = "Click" },
+}
+
+local FARM_SORT_ITEMS = {
+    { value = "value", text = "Highest value first" },
+    { value = "newest", text = "Newest first" },
 }
 
 local TRACKED_STATS = {
@@ -70,7 +71,7 @@ local function RefreshPage()
     end
     local function Go()
         if Lib.frame and Lib.frame:IsShown() and Lib.page == "XPRep" then
-            Lib:ShowPage("XPRep")
+            Lib:ShowPage("XPRep", true)
         end
     end
     if C_Timer and C_Timer.After then
@@ -94,12 +95,6 @@ end
 local function BuildGeneralTab(api, db, Apply, Bool)
     api:AddSection("Card")
     Bool("enabled", "Enable XP and reputation card", "Shows or hides the XP/rep card and the separate stats box.")
-    api:AddDropdown("Chrome style", BAR_STYLE_ITEMS, function()
-        return db.barStyle == "minimal" and "minimal" or "blizzard"
-    end, function(value)
-        db.barStyle = value == "minimal" and "minimal" or "blizzard"
-        Apply("barStyle")
-    end, "Blizzard Modern uses the gold border and experience ticks. Minimal Dark is a flat charcoal bar.")
     api:AddDropdown("Bar Layout", BAR_LAYOUT_ITEMS, function()
         return db.barLayout == "classic" and "classic" or "slim"
     end, function(value)
@@ -357,6 +352,213 @@ local function BuildXPRepTab(api, db, Apply, Bool)
     })
 end
 
+local FARM_HISTORY_COLUMNS = {
+    { x0 = 0.00, x1 = 0.17, align = "LEFT", color = { 0.68, 0.70, 0.74 } },
+    { x0 = 0.17, x1 = 0.50, align = "LEFT", color = { 0.92, 0.92, 0.94 } },
+    { x0 = 0.50, x1 = 0.64, align = "RIGHT", color = { 0.78, 0.80, 0.84 } },
+    { x0 = 0.64, x1 = 0.81, align = "RIGHT", color = { 0.95, 0.92, 0.82 } },
+    { x0 = 0.81, x1 = 1.00, align = "RIGHT", color = { 1.00, 0.84, 0.28 } },
+}
+local FARM_SESSION_TIP = "Track safe gold, unsold loot, and instance entries. Gold/Hr stays on the tracker. Hover GOLD/HR or the FARM line for the farm breakdown."
+
+local function BuildFarmTab(api, db, Apply, Bool)
+    local farm = ns.Farm
+    api:AddSection("Farm Session", FARM_SESSION_TIP)
+    local statusRow = api:AddButtonGroup({
+        type = "buttonGroup",
+        spacing = 4,
+        height = 22,
+        align = "RIGHT",
+        buttons = {
+            {
+                text = "Start",
+                width = 54,
+                onClick = function()
+                    if FBT.StartFarmSession then
+                        FBT:StartFarmSession()
+                    elseif FBT.Print then
+                        FBT:Print("Farm tracking is not loaded. Reload the UI and try again.")
+                    end
+                    RefreshPage()
+                end,
+            },
+            {
+                text = "Pause",
+                width = 56,
+                onClick = function()
+                    if FBT.PauseFarmSession then
+                        FBT:PauseFarmSession()
+                    elseif FBT.Print then
+                        FBT:Print("Farm tracking is not loaded. Reload the UI and try again.")
+                    end
+                    RefreshPage()
+                end,
+            },
+            {
+                text = "Resume",
+                width = 62,
+                onClick = function()
+                    if FBT.ResumeFarmSession then
+                        FBT:ResumeFarmSession()
+                    elseif FBT.Print then
+                        FBT:Print("Farm tracking is not loaded. Reload the UI and try again.")
+                    end
+                    RefreshPage()
+                end,
+            },
+            {
+                text = "New Session",
+                width = 86,
+                onClick = function()
+                    if FBT.NewFarmSession then
+                        FBT:NewFarmSession()
+                    elseif FBT.Print then
+                        FBT:Print("Farm tracking is not loaded. Reload the UI and try again.")
+                    end
+                    RefreshPage()
+                end,
+            },
+            {
+                text = "Reset Farm",
+                width = 80,
+                onClick = function()
+                    if FBT.ResetFarmSession then
+                        FBT:ResetFarmSession()
+                    elseif FBT.Print then
+                        FBT:Print("Farm tracking is not loaded. Reload the UI and try again.")
+                    end
+                    RefreshPage()
+                end,
+            },
+        },
+    })
+    if statusRow then
+        local function GetStatusText()
+            if farm and farm.StatusLine then
+                return farm:StatusLine()
+            end
+            return "Farm session: idle. Press Start to begin tracking."
+        end
+        local statusFS = statusRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local sFont, _, sFlags = statusFS:GetFont()
+        if sFont then
+            statusFS:SetFont(sFont, 11, sFlags or "")
+        end
+        statusFS:SetPoint("LEFT", statusRow, "LEFT", 14, 0)
+        statusFS:SetPoint("RIGHT", statusRow, "RIGHT", -378, 0)
+        statusFS:SetJustifyH("LEFT")
+        statusFS:SetWordWrap(false)
+        if statusFS.SetMaxLines then
+            pcall(statusFS.SetMaxLines, statusFS, 1)
+        end
+        statusFS:SetTextColor(0.82, 0.84, 0.88)
+        statusFS:SetText(GetStatusText())
+        function statusRow:Refresh()
+            statusFS:SetText(GetStatusText())
+        end
+        statusRow.searchText = (statusRow.searchText or "") .. " farm session status running paused idle"
+        if statusRow.HookScript then
+            statusRow:HookScript("OnEnter", function(self)
+                if GameTooltip then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetText("Farm Session", 1.0, 0.82, 0.0)
+                    GameTooltip:AddLine(FARM_SESSION_TIP, 1, 1, 1, true)
+                    GameTooltip:Show()
+                end
+            end)
+            statusRow:HookScript("OnLeave", function()
+                if GameTooltip then
+                    GameTooltip:Hide()
+                end
+            end)
+        end
+    end
+
+    api:AddSection("Tracker & Session")
+    Bool("showFarmLoot", "Show session loot rows", "Lists looted items under the stats grid. Right-click a row to choose Auto, Vendor Only, or a custom price.")
+    Bool("farmAutoStartDungeon", "Auto-start a fresh session on dungeon entry", "Starts a new farm session whenever you enter a dungeon or raid.")
+    api:AddDropdown("Loot sort", FARM_SORT_ITEMS, function()
+        return db.farmLootSort == "newest" and "newest" or "value"
+    end, function(value)
+        db.farmLootSort = value == "newest" and "newest" or "value"
+        Apply("farmLootSort")
+    end, "Highest value first is the default. Newest first follows loot time.", { width = "half" })
+    api:AddEditBox("Gold goal", function()
+        if farm and farm.FormatGoalInput then
+            return farm:FormatGoalInput(db.farmGoldGoal or 0)
+        end
+        return ""
+    end, function(text)
+        local copper = 0
+        if farm and farm.ParseMoney then
+            copper = farm:ParseMoney(text or "")
+        end
+        db.farmGoldGoal = copper
+        Apply("farmGoldGoal")
+    end, "Optional goal such as 150g. Hover GOLD/HR to see estimated time remaining at the current farm rate.", { width = "half" })
+
+    api:AddSection("Vendor Helper")
+    Bool("farmVendorButton", "Show Sell Session button at merchants", "When a merchant is open, sell this session's vendor-priced loot. Older gear stays in your bags.")
+    Bool("farmVendorGreys", "Also sell grey items", "Includes poor-quality items with the session vendor helper.")
+
+    api:AddSection("Session History")
+    local hist = farm and farm.CharDB and farm:CharDB().history or nil
+    if type(hist) == "table" and #hist > 0 and api.AddCompactTable then
+        local rowsData = {}
+        local n = math.min(#hist, 8)
+        for i = 1, n do
+            local entry = hist[i]
+            if type(entry) == "table" then
+                local stamp = (date and entry.date) and date("%m/%d %H:%M", entry.date) or ""
+                rowsData[#rowsData + 1] = {
+                    stamp,
+                    entry.zone or "Unknown",
+                    farm.FormatClock(entry.duration or 0),
+                    farm.FormatMoney(entry.estimatedTotal or 0),
+                    "GPH " .. farm.FormatMoney(entry.gph or 0),
+                }
+            end
+        end
+        api:AddCompactTable(FARM_HISTORY_COLUMNS, rowsData, { lineHeight = 15, lineGap = 2 })
+    elseif farm and farm.HistorySummary then
+        api:AddNote(farm:HistorySummary())
+    else
+        api:AddNote("No farm sessions recorded yet.")
+    end
+
+    if farm and farm.SortedLootIDs and farm.session then
+        local ids = farm:SortedLootIDs()
+        if #ids > 0 then
+            api:AddSection("Current Loot")
+            local limit = math.min(#ids, 12)
+            for i = 1, limit do
+                local itemID = ids[i]
+                local row = farm.session.loot[itemID]
+                if row then
+                    local unit = farm:UnitValue(itemID, row.link)
+                    local stack = (unit or 0) * (row.count or 0)
+                    local leftText = string.format("%s x%d", row.name or "Item", row.count or 0)
+                    local rightText = farm.FormatMoney(stack)
+                    if api.AddCompactPair then
+                        local alt = (math.floor((i - 1) / 2) % 2) == 1
+                        api:AddCompactPair(leftText, rightText, { height = 16, alt = alt })
+                    else
+                        api:AddNote(leftText .. "  " .. rightText)
+                    end
+                end
+            end
+        end
+    end
+end
+
+if Lib.RegisterThemeCallback then
+    Lib:RegisterThemeCallback("XPRep", function()
+        if FBT and FBT.ApplyChrome then
+            FBT:ApplyChrome()
+        end
+    end)
+end
+
 Lib:RegisterModule({
     id = "XPRep",
     title = "Xius XP/Rep Tracker",
@@ -435,6 +637,8 @@ Lib:RegisterModule({
         local subTab = (spec and spec.activeSubTab) or "general"
         if subTab == "xprep" then
             BuildXPRepTab(api, db, Apply, Bool)
+        elseif subTab == "farm" then
+            BuildFarmTab(api, db, Apply, Bool)
         else
             BuildGeneralTab(api, db, Apply, Bool)
         end

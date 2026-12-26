@@ -4,7 +4,7 @@
 
 ## Overview
 
-**Xius XP/Rep Tracker** replaces the default experience/reputation bar with a clean HUD card: live XP or watched-faction progress, session rates, time-to-level estimates, quest reward predictions, gold/hour, and per-battleground win/loss history.
+**Xius XP/Rep Tracker** replaces the default experience/reputation bar with a clean HUD card: live XP or watched-faction progress, session rates, time-to-level estimates, quest reward predictions, gold/hour, farm-session GPH, and per-battleground win/loss history.
 
 Settings live inside **Xius Core**. Open them with `/xxp` or from the `/xius` workspace.
 
@@ -15,6 +15,7 @@ Settings live inside **Xius Core**. Open them with `/xxp` or from the `/xius` wo
 - **Quest prediction fills** — Completed-quest and full-log reward overlays on XP and reputation bars
 - **Battleground records** — Lifetime wins, losses, and win rate per battleground while inside a match
 - **Session & gold stats** — Net gold, gold/hour, session timer, and instance duration (optional detachable stats box)
+- **Farm / GPH** — Safe gold, estimated loot, session GPH, loot list with price modes, hourly instance count, and recent session history
 - **Layout presets** — Slim or Classic Thick bar styles with adjustable fill thickness and scale
 - **Auto-track reputation** — Optionally switch watched faction when reputation goes up
 - **Movable & lockable** — Drag the card (and optional stats box) via unlock; lock when finished
@@ -31,6 +32,8 @@ Primary command: `/xxp` (aliases: `/xt`, `/xiusxp`, `/xrep`, `/xxr`)
 | `/xxp panel` | Toggle the HUD card |
 | `/xxp lock` / `/xxp unlock` | Lock or unlock frames for moving |
 | `/xxp reset` | Reset session XP, reputation, and gold counters |
+| `/xxp farm` | Show the current farm session GPH and lockout count |
+| `/xxp farm start` / `pause` / `resume` / `new` / `reset` | Control the farm session |
 | `/xxp bg` | Show battleground stats |
 | `/xxp resetbg` | Clear lifetime battleground win/loss records |
 

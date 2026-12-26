@@ -1,9 +1,9 @@
 ## Interface: 120100, 16001
 ## Title: |cffFFD100Xius|r XP/Rep Tracker
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
-## Notes: HUD card for XP, reputation, and session stats. Type /xxp
+## Notes: HUD card for XP, reputation, farm GPH, and session stats. Type /xxp
 ## Author: Xius
-## Version: 1.9.1
+## Version: 1.10.0
 ## SavedVariables: XiusXPRepTrackerDB
 ## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB
 ## Category: User Interface
@@ -14,5 +14,6 @@
 Config.lua
 Core.lua
 BGStats.lua
+Farm.lua
 Shell.lua
 Libs/SettingsGlue.lua
