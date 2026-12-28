@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.11.0
+
+### Added
+- Kill Streak is now built into Xius Tracker: ten-tier banners, optional counter plate, voice clips, PvE/PvP filters, and `/xkill`.
+- Settings live on the Tracker page in Xius Core under the **Kill Streak** tab.
+- Existing `XiusKillStreakDB` settings migrate into Tracker on first load.
+
+### Changed
+- Addon title is **Xius Tracker**.
+- If the standalone `XiusKillStreak` addon is still enabled, Tracker leaves slash commands, sounds, and banners to that copy until it is uninstalled.
+
 ## 1.10.0
 
 ### Added

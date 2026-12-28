@@ -20,8 +20,8 @@ if not XiusCore then
 end
 
 FBT.ADDON = ADDON
-FBT.TITLE = "Xius XP/Rep Tracker"
-FBT.DB_VERSION = 23
+FBT.TITLE = "Xius Tracker"
+FBT.DB_VERSION = 24
 
 FBT.defaults = {
     dbVersion = 23,
@@ -102,6 +102,26 @@ FBT.defaults = {
     panelY = 80,
     panelWidth = 340,
     panelLocked = false,
+    killStreak = {
+        enabled = true,
+        showCounter = true,
+        unlocked = false,
+        trackPvE = true,
+        trackPvP = true,
+        ignoreGray = false,
+        resetTimer = 25,
+        bannerScale = 1,
+        fontScale = 1,
+        previewTier = 10,
+        sound = true,
+        soundChannel = "Master",
+        soundVolume = 100,
+        chatAnnounce = false,
+        announceChannel = "SELF",
+        emoteAnnounce = false,
+        emoteToken = "ROAR",
+        tiers = { true, true, true, true, true, true, true, true, true, true },
+    },
 }
 
 local function CopyDefaults(src, dst)
@@ -128,6 +148,19 @@ local function MigrateLegacySavedVariables()
     end
     if type(XiusXPRepTrackerCharDB) ~= "table" then
         XiusXPRepTrackerCharDB = {}
+    end
+    -- One-time migration from standalone XiusKillStreakDB (or XiusUIDB.killstreak)
+    -- into XiusXPRepTrackerDB.killStreak if not yet initialized.
+    if not XiusXPRepTrackerDB.killStreakMigrated then
+        local legacy = (type(_G.XiusKillStreakDB) == "table" and next(_G.XiusKillStreakDB) ~= nil and _G.XiusKillStreakDB)
+            or (type(XiusUIDB) == "table" and type(XiusUIDB.killstreak) == "table" and next(XiusUIDB.killstreak) ~= nil and XiusUIDB.killstreak)
+            or nil
+        if legacy and (type(XiusXPRepTrackerDB.killStreak) ~= "table" or next(XiusXPRepTrackerDB.killStreak) == nil) then
+            XiusXPRepTrackerDB.killStreak = CopyDefaults(legacy, {})
+            XiusXPRepTrackerDB.killStreakMigrated = true
+        elseif type(XiusXPRepTrackerDB.killStreak) == "table" and next(XiusXPRepTrackerDB.killStreak) ~= nil then
+            XiusXPRepTrackerDB.killStreakMigrated = true
+        end
     end
 end
 
@@ -340,6 +373,15 @@ function FBT:InitDB()
         end
         db.dbVersion = 23
     end
+    if version < 24 then
+        if type(db.killStreak) ~= "table" then
+            db.killStreak = CopyDefaults(self.defaults.killStreak, {})
+        end
+        if db.killStreak.showCounter == nil then
+            db.killStreak.showCounter = true
+        end
+        db.dbVersion = 24
+    end
     if db.enabled == nil then
         db.enabled = true
     end
@@ -472,9 +514,10 @@ function FBT:InitDB()
     db.scale = math.max(0.75, math.min(1.5, db.scale))
 
     -- Join XiusCore profile table so /xius profile switches keep XP/Rep settings.
-    if type(XiusUIDB) ~= "table" then
-        XiusUIDB = {}
+    if type(_G.XiusUIDB) ~= "table" then
+        _G.XiusUIDB = {}
     end
+    XiusUIDB = _G.XiusUIDB
     if type(XiusUIDB.xprep) ~= "table" then
         XiusUIDB.xprep = self.db
     elseif XiusUIDB.xprep ~= self.db then
@@ -634,17 +677,17 @@ function FBT:ResetCareerStats()
 end
 
 function FBT:Print(msg)
-    DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius XP/Rep Tracker]|r " .. tostring(msg))
+    DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius Tracker]|r " .. tostring(msg))
 end
 
-function FBT:OpenOptions()
+function FBT:OpenOptions(subTab)
     local function openNow()
         local Lib = _G.XiusCoreSettingsLib
         if not Lib then
             return
         end
         if Lib.OpenModule then
-            Lib:OpenModule("XPRep")
+            Lib:OpenModule("XPRep", subTab)
             if C_Timer and C_Timer.After and self.NudgePanelClearOfOptions then
                 C_Timer.After(0, function()
                     FBT:NudgePanelClearOfOptions()
@@ -661,7 +704,12 @@ function FBT:OpenOptions()
     local locked = false
     if InCombatLockdown then
         local ok, value = pcall(InCombatLockdown)
-        locked = (not ok) or (value == true)
+        local secret = false
+        if issecretvalue then
+            local sok, flagged = pcall(issecretvalue, value)
+            secret = (not sok) or flagged == true
+        end
+        locked = (not ok) or secret or (value == true)
     end
     if locked then
         self:Print("Options open after combat.")
@@ -755,8 +803,10 @@ function FBT:HandleSlash(msg)
             self:NotifySettingsChanged("panelLocked")
             self:Print("Card and stats box unlocked. Use Unlock Frames in /xius to move.")
         end
+    elseif msg == "killstreak" or msg == "streak" or msg == "ks" then
+        self:OpenOptions("killstreak")
     else
-        self:Print("Commands: /xxp config  |  /xxp lock  |  /xxp unlock  |  /xxp panel  |  /xxp reset  |  /xxp farm  |  /xxp bg  |  /xxp resetbg")
+        self:Print("Commands: /xxp config  |  /xxp lock  |  /xxp unlock  |  /xxp panel  |  /xxp reset  |  /xxp farm  |  /xxp bg  |  /xxp resetbg  |  /xxp killstreak  |  /xkill")
     end
 end
 

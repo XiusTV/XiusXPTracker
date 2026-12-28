@@ -697,6 +697,30 @@ function BG:OnEvent(event, ...)
     end
 end
 
+function BG:SyncListening()
+    local f = self.eventFrame
+    if not f then
+        return
+    end
+    local on = self:DisplayEnabled()
+    if on == self.listening then
+        return
+    end
+    self.listening = on
+    if on then
+        f:RegisterEvent("PLAYER_ENTERING_WORLD")
+        local core = _G.XiusCore
+        if not (type(core) == "table" and type(core.RegisterCallback) == "function") then
+            f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+        end
+        f:RegisterEvent("UPDATE_BATTLEFIELD_STATUS")
+        Fn.SafeRegisterEvent(f, "PVP_MATCH_COMPLETE")
+        return
+    end
+    f:UnregisterAllEvents()
+    f:RegisterEvent("PLAYER_ENTERING_WORLD")
+end
+
 function BG:Initialize()
     if self.initialized then
         return
@@ -720,6 +744,8 @@ function BG:Initialize()
         BG:OnEvent(event, ...)
     end)
     self.eventFrame = f
+    self.listening = true
+    self:SyncListening()
 
     -- Picks up an already-active battleground when enabled mid-session.
     self:UpdateState()

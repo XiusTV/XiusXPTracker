@@ -482,6 +482,17 @@ ns.Data.factionStanding = factionStanding
 ns.Data.watchedInfoTable = watchedInfoTable
 
 ---@secret-guard v is-secret
+function Fn.InCombatLocked()
+    if type(InCombatLockdown) ~= "function" then
+        return false
+    end
+    local ok, locked = pcall(InCombatLockdown)
+    if not ok or Fn.ValueHidden(locked) then
+        return true
+    end
+    return locked and true or false
+end
+
 function Fn.ValueHidden(v)
     if v == nil then
         return false
@@ -945,7 +956,7 @@ function Fn.SnapIslandTopAnchor()
     if not card then
         return
     end
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombatLocked() then
         S.pendingLayout = true
         return
     end
@@ -2846,7 +2857,7 @@ function Fn.SuppressBlizzardFrame(frame)
     else
         pcall(frame.SetAlpha, frame, 0)
     end
-    if not suppressedFrames[frame] and not (InCombatLockdown and InCombatLockdown()) then
+    if not suppressedFrames[frame] and not (Fn.InCombatLocked()) then
         suppressedFrames[frame] = true
         if frame.EnableMouse then
             pcall(frame.EnableMouse, frame, false)
@@ -2887,7 +2898,7 @@ function Fn.RestoreBlizzardFrame(frame)
     if frame.SetAlpha then
         pcall(frame.SetAlpha, frame, 1)
     end
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombatLocked() then
         return
     end
     if frame.EnableMouse then
@@ -3047,7 +3058,7 @@ function FBT:ApplyCardWidth()
     if not ui.card or not self.db then
         return
     end
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombatLocked() then
         S.pendingLayout = true
         return
     end
@@ -3078,7 +3089,7 @@ function FBT:ApplyScale()
     if not self.db then
         return
     end
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombatLocked() then
         S.pendingLayout = true
         return
     end
@@ -3676,7 +3687,7 @@ function Fn.ToggleFactionPicker(owner)
         autoRow.right:SetText("")
     end
     autoRow:SetScript("OnClick", function()
-        if InCombatLockdown and InCombatLockdown() then
+        if Fn.InCombatLocked() then
             FBT:Print("Faction watch changes after combat.")
             return
         end
@@ -3728,7 +3739,7 @@ function Fn.ToggleFactionPicker(owner)
         local pickIndex = entry.index
         local pickID = entry.factionID
         row:SetScript("OnClick", function()
-            if InCombatLockdown and InCombatLockdown() then
+            if Fn.InCombatLocked() then
                 FBT:Print("Faction watch changes after combat.")
                 return
             end
@@ -4661,7 +4672,7 @@ function FBT:UpdateFrameOrientation(resolvedDirection, reanchorCard)
     end
 
     if reanchorCard then
-        if InCombatLockdown and InCombatLockdown() then
+        if Fn.InCombatLocked() then
             S.pendingLayout = true
         else
             local left, right, top, bottom = card:GetLeft(), card:GetRight(), card:GetTop(), card:GetBottom()
@@ -4849,7 +4860,7 @@ local VALID_POINTS = {
 }
 
 function FBT:RestoreCardPosition()
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombatLocked() then
         S.pendingLayout = true
         return
     end
@@ -4887,7 +4898,7 @@ function FBT:RestoreCardPosition()
 end
 
 function FBT:RestorePanelPosition()
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombatLocked() then
         S.pendingLayout = true
         return
     end
@@ -6443,7 +6454,14 @@ function FBT:RequestRefresh(statsOnly)
         self:Refresh()
         return
     end
-    C_Timer.After(0, function()
+    local delay = 0
+    if _G.InCombatLockdown then
+        local ok, locked = pcall(_G.InCombatLockdown)
+        if ok and locked then
+            delay = 0.35
+        end
+    end
+    C_Timer.After(delay, function()
         S.refreshQueued = false
         local doHeader = S.refreshHeader
         local doStats = S.refreshStats
@@ -6527,6 +6545,9 @@ end
 function FBT:ApplySettings(key)
     if self.SyncProfileDB then
         self:SyncProfileDB()
+    end
+    if key == nil and self.KillStreak and self.KillStreak.ApplySettings then
+        self.KillStreak:ApplySettings()
     end
     if not ui.card or not self.db then
         return
@@ -6814,7 +6835,7 @@ function Fn.OnCardMouseDown(_, button)
     if ui.grip and ui.grip:IsShown() and Fn.FrameIsMouseOver(ui.grip) then
         return
     end
-    if ui.moversUnlocked and not (InCombatLockdown and InCombatLockdown()) then
+    if ui.moversUnlocked and not (Fn.InCombatLocked()) then
         ui.moving = true
         ui.card:StartMoving()
         Fn.EnsureAnim()
@@ -6862,7 +6883,7 @@ function Fn.OnPanelMouseDown(_, button)
     if ui.panelGrip and ui.panelGrip:IsShown() and Fn.FrameIsMouseOver(ui.panelGrip) then
         return
     end
-    if ui.moversUnlocked and not (InCombatLockdown and InCombatLockdown()) then
+    if ui.moversUnlocked and not (Fn.InCombatLocked()) then
         ui.panelMoving = true
         ui.panel:StartMoving()
         ui.panel:SetScript("OnUpdate", Fn.PanelOnUpdate)
@@ -7117,7 +7138,7 @@ function Fn.BindMoverOverlay(host, kind)
         if button ~= "LeftButton" or not ui.moversUnlocked then
             return
         end
-        if InCombatLockdown and InCombatLockdown() then
+        if Fn.InCombatLocked() then
             return
         end
         if kind == "card" then
@@ -7806,7 +7827,7 @@ function Fn.TrackReputationGain()
         S.factionScanReady = false
         return
     end
-    if FBT.db.autoTrackRepOnlyOutOfCombat and InCombatLockdown and InCombatLockdown() then
+    if FBT.db.autoTrackRepOnlyOutOfCombat and Fn.InCombatLocked() then
         return
     end
     local ignoreMaxed = FBT.db.autoTrackRepIgnoreExalted ~= false
@@ -7882,6 +7903,9 @@ function Fn.OnZoneUpdated()
 end
 
 function Fn.OnCombatEnter()
+    if FBT.KillStreak and FBT.KillStreak.OnCombatEnter then
+        FBT.KillStreak:OnCombatEnter()
+    end
     if FBT.db and FBT.db.enabled == false then
         return
     end
@@ -7889,6 +7913,9 @@ function Fn.OnCombatEnter()
 end
 
 function Fn.OnCombatLeave()
+    if FBT.KillStreak and FBT.KillStreak.OnCombatLeave then
+        FBT.KillStreak:OnCombatLeave()
+    end
     if FBT.db and FBT.db.enabled == false then
         return
     end
@@ -7949,6 +7976,17 @@ function FBT:RegisterTracking()
     Fn.SafeRegisterEvent(f, "EDIT_MODE_LAYOUT_UPDATED")
     Fn.SafeRegisterEvent(f, "UPDATE_INSTANCE_INFO")
     f:SetScript("OnEvent", function(_, event, ...)
+        -- Forward shared combat/XP/quest/world events to internal KillStreak module
+        -- before XP card soft-disable so kill streaks still work if the XP bar is hidden.
+        if FBT.KillStreak then
+            if event == "CHAT_MSG_COMBAT_XP_GAIN" then
+                FBT.KillStreak:OnXPGain(...)
+            elseif event == "QUEST_TURNED_IN" then
+                FBT.KillStreak:OnQuestTurnedIn()
+            elseif event == "PLAYER_ENTERING_WORLD" then
+                FBT.KillStreak:OnEnteringWorld()
+            end
+        end
         -- Soft-disable: keep PEW/LOGOUT/TIME_PLAYED for SV integrity; skip UI/session work.
         if FBT.db and FBT.db.enabled == false
             and event ~= "PLAYER_ENTERING_WORLD"
@@ -8085,6 +8123,9 @@ loader:SetScript("OnEvent", function(self, event, name)
     if event == "ADDON_LOADED" and name == ADDON then
         FBT:InitDB()
         FBT:CreateUI()
+        if FBT.KillStreak and FBT.KillStreak.Init then
+            FBT.KillStreak:Init()
+        end
         FBT:RegisterTracking()
         FBT:HideBlizzardTrackingBars()
         FBT:RestoreCardPosition()

@@ -23,6 +23,33 @@ local SUB_TABS = {
     { id = "general", text = "General", width = 104 },
     { id = "xprep", text = "XP & Reputation", width = 148 },
     { id = "farm", text = "Farm / GPH", width = 118 },
+    { id = "killstreak", text = "Kill Streak", width = 108 },
+}
+
+local KS_SOUND_CHANNEL_ITEMS = {
+    { value = "Master", text = "Master" },
+    { value = "SFX", text = "SFX (Sound Effects)" },
+    { value = "Dialog", text = "Dialog" },
+    { value = "Ambience", text = "Ambience" },
+    { value = "Music", text = "Music" },
+}
+
+local KS_ANNOUNCE_CHANNEL_ITEMS = {
+    { value = "SELF", text = "Local Chat (Self Only)" },
+    { value = "EMOTE", text = "Custom Emote (/e)" },
+    { value = "SAY", text = "Say (/s)" },
+    { value = "YELL", text = "Yell (/y)" },
+    { value = "PARTY", text = "Party (/p)" },
+    { value = "RAID", text = "Raid / Instance (/ra, /i)" },
+}
+
+local KS_EMOTE_ITEMS = {
+    { value = "ROAR", text = "Roar (/roar)" },
+    { value = "CHEER", text = "Cheer (/cheer)" },
+    { value = "VICTORY", text = "Victory (/victory)" },
+    { value = "FLEX", text = "Flex (/flex)" },
+    { value = "CHARGE", text = "Charge (/charge)" },
+    { value = "LAUGH", text = "Laugh (/laugh)" },
 }
 
 local BAR_LAYOUT_ITEMS = {
@@ -499,7 +526,7 @@ local function BuildFarmTab(api, db, Apply, Bool)
 
     api:AddSection("Vendor Helper")
     Bool("farmVendorButton", "Show Sell Session button at merchants", "When a merchant is open, sell this session's vendor-priced loot. Older gear stays in your bags.")
-    Bool("farmVendorGreys", "Also sell grey items", "Includes poor-quality items with the session vendor helper.")
+    Bool("farmVendorGreys", "Also sell grey items", "Only runs when you manually click Sell Session at a merchant. Xius Core (Sell gray items) handles automatic grey-item selling when a merchant opens.")
 
     api:AddSection("Session History")
     local hist = farm and farm.CharDB and farm:CharDB().history or nil
@@ -551,6 +578,193 @@ local function BuildFarmTab(api, db, Apply, Bool)
     end
 end
 
+local function BuildKillStreakTab(api)
+    local ks = FBT.KillStreak
+    if not ks then
+        if FBT.KillStreakStandalone then
+            api:AddNote("The standalone XiusKillStreak addon is still enabled. Disable or uninstall it, then reload, to use Kill Streak inside Tracker.")
+        else
+            api:AddNote("Kill Streak module is not loaded.")
+        end
+        return
+    end
+    local kdb = ks:GetDB()
+    local function KFlag(key, defaultOn)
+        local v = kdb[key]
+        if v == nil then
+            return defaultOn and true or false
+        end
+        return v and true or false
+    end
+
+    local previewItems = {}
+    local tiers = ks.tiers or {}
+    for i = 1, #tiers do
+        local tier = tiers[i]
+        previewItems[i] = {
+            value = i,
+            text = string.format("%d. %s (%d kills)", i, tier.title or "Tier", tier.streakCount or i),
+        }
+    end
+
+    api:AddSection("Kill Streak")
+    api:AddCheckbox("Enable kill streaks", function()
+        return KFlag("enabled", true)
+    end, function(value)
+        ks:SetEnabled(value)
+    end, "Count killing blows on mobs and enemy players. Turning this off clears the current streak.")
+    api:AddCheckbox("Show streak counter display", function()
+        return KFlag("showCounter", true)
+    end, function(value)
+        ks:SetShowCounter(value)
+    end, "Shows or hides the movable Kill Streak counter plate independently of the banner and announcer sounds.")
+
+    api:AddSection("PvP & PvE Mode Filters")
+    api:AddCheckbox("Track PvE kills (mobs and NPCs)", function()
+        return KFlag("trackPvE", true)
+    end, function(value)
+        kdb.trackPvE = value and true or false
+    end, "Count killing blows on hostile creatures and NPCs.")
+    api:AddCheckbox("Track PvP kills (enemy players)", function()
+        return KFlag("trackPvP", true)
+    end, function(value)
+        kdb.trackPvP = value and true or false
+    end, "Count killing blows and honorable kills on enemy players.")
+    api:AddCheckbox("Ignore gray (trivial) mobs", function()
+        return KFlag("ignoreGray", false)
+    end, function(value)
+        kdb.ignoreGray = value and true or false
+    end, "Skip low-level gray mobs that award no experience. Green or higher mobs and enemy players still count.")
+
+    api:AddSection("Streak Timer & Banner")
+    api:AddSlider("Streak reset timer (seconds)", 5, 60, 1, function()
+        return tonumber(kdb.resetTimer) or 25
+    end, function(value)
+        local sec = math.floor((tonumber(value) or 25) + 0.5)
+        if sec < 5 then sec = 5 elseif sec > 60 then sec = 60 end
+        kdb.resetTimer = sec
+        ks:UpdateCounter()
+    end, "Base window after your first kill before the streak expires. Higher tiers tighten proportionally.")
+    api:AddSlider("Banner scale (%)", 50, 200, 5, function()
+        return math.floor(((ks:GetBannerScale() or 1) * 100) + 0.5)
+    end, function(value)
+        local scale = (tonumber(value) or 100) / 100
+        if scale < 0.5 then scale = 0.5 elseif scale > 2.0 then scale = 2.0 end
+        kdb.bannerScale = scale
+        kdb.fontScale = scale
+        ks:ApplyBannerScale()
+    end, "Scales the kill streak banner text and frame from 50% to 200%.")
+    api:AddSlider("Banner horizontal offset (X)", -600, 600, 5, function()
+        local x = ks:GetBannerOffset()
+        return x
+    end, function(value)
+        ks:SetBannerOffset(math.floor((tonumber(value) or 0) + 0.5), nil)
+    end, "Horizontal screen offset for the banner. Dragging while unlocked updates this automatically.")
+    api:AddSlider("Banner vertical offset (Y)", -400, 400, 5, function()
+        local _, y = ks:GetBannerOffset()
+        return y
+    end, function(value)
+        ks:SetBannerOffset(nil, math.floor((tonumber(value) or 160) + 0.5))
+    end, "Vertical screen offset for the banner. Dragging while unlocked updates this automatically.")
+
+    api:AddSection("Test Preview & Actions")
+    api:AddDropdown("Preview tier", previewItems, function()
+        return tonumber(kdb.previewTier) or #tiers
+    end, function(value)
+        kdb.previewTier = tonumber(value) or #tiers
+    end, "Choose which streak tier plays when you click Test Preview.")
+    api:AddButtonGroup({
+        height = 24,
+        spacing = 8,
+        buttons = {
+            {
+                text = "Test Preview",
+                width = 112,
+                onClick = function()
+                    ks:Test(tonumber(kdb.previewTier) or #tiers)
+                end,
+            },
+            {
+                text = "Clear Streak",
+                width = 104,
+                onClick = function()
+                    ks:ResetStreak()
+                    ks:Print("Streak cleared.")
+                end,
+            },
+            {
+                text = "Reset Position",
+                width = 118,
+                onClick = function()
+                    ks:ResetPositions()
+                    ks:Print("Kill Streak banner and counter positions reset to default.")
+                    RefreshPage()
+                end,
+            },
+            {
+                text = "Defaults",
+                width = 96,
+                onClick = function()
+                    ks:ResetDefaults()
+                    RefreshPage()
+                end,
+            },
+        },
+    })
+
+    api:AddSection("Sound & Announcements")
+    api:AddCheckbox("Play streak announcer sounds", function()
+        return KFlag("sound", true)
+    end, function(value)
+        ks:SetSoundEnabled(value)
+    end, "Play the announcer voice clip on each enabled tier. Test Preview always plays sound.")
+    api:AddDropdown("Sound channel", KS_SOUND_CHANNEL_ITEMS, function()
+        return kdb.soundChannel or "Master"
+    end, function(value)
+        kdb.soundChannel = value or "Master"
+    end, "Audio channel used by PlaySoundFile for streak announcer calls.")
+    api:AddSlider("Sound effects volume (%)", 0, 100, 5, function()
+        local vol = tonumber(kdb.soundVolume)
+        return vol == nil and 100 or vol
+    end, function(value)
+        ks:SetSoundVolume(value)
+    end, "Adjusts announcer volume for streak calls only (0% mutes).")
+    api:AddCheckbox("Announce streak tiers in chat", function()
+        return KFlag("chatAnnounce", false)
+    end, function(value)
+        kdb.chatAnnounce = value and true or false
+    end, "Post a callout message when you reach an enabled kill streak tier.")
+    api:AddDropdown("Chat announcement channel", KS_ANNOUNCE_CHANNEL_ITEMS, function()
+        return kdb.announceChannel or "SELF"
+    end, function(value)
+        kdb.announceChannel = value or "SELF"
+    end, "Destination channel for chat announcements. Falls back to local chat if not in a group or restricted.")
+    api:AddCheckbox("Perform voice emote on streak tier", function()
+        return KFlag("emoteAnnounce", false)
+    end, function(value)
+        kdb.emoteAnnounce = value and true or false
+    end, "Trigger a character emote when you reach an enabled kill streak tier.")
+    api:AddDropdown("Voice emote", KS_EMOTE_ITEMS, function()
+        return kdb.emoteToken or "ROAR"
+    end, function(value)
+        kdb.emoteToken = value or "ROAR"
+    end, "Emote performed when voice emote announcements are enabled.")
+
+    api:AddSection("Individual Streak Tiers")
+    for i = 1, #tiers do
+        local tier = tiers[i]
+        local tierIndex = i
+        local title = tier.title or string.format("Tier %d", i)
+        local label = string.format("%d Kills - %s (%ds base timer)", tier.streakCount or i, title, tier.countdown or 25)
+        local tip = string.format("Enable banner, announcer sound, and chat/emote callouts for %s.", title)
+        api:AddCheckbox(label, function()
+            return ks:IsTierEnabled(tierIndex)
+        end, function(value)
+            ks:SetTierEnabled(tierIndex, value)
+        end, tip)
+    end
+end
+
 if Lib.RegisterThemeCallback then
     Lib:RegisterThemeCallback("XPRep", function()
         if FBT and FBT.ApplyChrome then
@@ -561,15 +775,15 @@ end
 
 Lib:RegisterModule({
     id = "XPRep",
-    title = "Xius XP/Rep Tracker",
-    menuTitle = "XP & Rep",
+    title = "Xius Tracker",
+    menuTitle = "Tracker",
     group = "HUD & Combat",
     order = 20,
     noCache = true,
     hidePageTitle = true,
     activeSubTab = "general",
     subTabs = SUB_TABS,
-    slashCommands = { "/xxp", "/xt", "/xiusxp", "/xrep", "/xxr" },
+    slashCommands = { "/xxp", "/xt", "/xiusxp", "/xrep", "/xxr", "/xkill", "/xks", "/xiuskillstreak" },
     defaults = FBT.defaults,
     getDB = function()
         return FBT.db
@@ -585,6 +799,9 @@ Lib:RegisterModule({
                 db[key] = CopyDefault(value)
             end
         end
+        if FBT.KillStreak and FBT.KillStreak.ResetDefaults then
+            FBT.KillStreak:ResetDefaults()
+        end
         if FBT.NotifySettingsChanged then
             FBT:NotifySettingsChanged()
         end
@@ -596,16 +813,22 @@ Lib:RegisterModule({
         if FBT.SetFrameMovers then
             FBT:SetFrameMovers(unlocked and true or false)
         end
+        if FBT.KillStreak and FBT.KillStreak.SetUnlocked then
+            FBT.KillStreak:SetUnlocked(unlocked and true or false)
+        end
     end,
     onUnlockFrames = function()
         if FBT.SetFrameMovers then
             FBT:SetFrameMovers(true)
         end
+        if FBT.KillStreak and FBT.KillStreak.SetUnlocked then
+            FBT.KillStreak:SetUnlocked(true)
+        end
     end,
-    buildContent = function(_, api, spec)
+    buildContent = function(_, api, spec, tabId)
         local db = FBT.db
         if not db then
-            api:AddNote("XP and reputation is still loading. Close this window and open it again.")
+            api:AddNote("Tracker is still loading. Close this window and open it again.")
             return
         end
 
@@ -634,11 +857,13 @@ Lib:RegisterModule({
             end, tip)
         end
 
-        local subTab = (spec and spec.activeSubTab) or "general"
+        local subTab = tabId or (spec and spec.activeSubTab) or "general"
         if subTab == "xprep" then
             BuildXPRepTab(api, db, Apply, Bool)
         elseif subTab == "farm" then
             BuildFarmTab(api, db, Apply, Bool)
+        elseif subTab == "killstreak" then
+            BuildKillStreakTab(api)
         else
             BuildGeneralTab(api, db, Apply, Bool)
         end

@@ -2126,6 +2126,10 @@ function Farm:InstallHooks()
     FBT.ApplyVisibility = function(selfFBT, ...)
         orig.ApplyVisibility(selfFBT, ...)
         Farm:StopTickerIfIdle()
+        Farm:SyncListening()
+        if FBT.BG and FBT.BG.SyncListening then
+            FBT.BG:SyncListening()
+        end
     end
 
     orig.OnZoneUpdated = Fn.OnZoneUpdated
@@ -2186,6 +2190,38 @@ function Farm:OnEvent(event, ...)
     end
 end
 
+function Farm:SyncListening()
+    local f = self.eventFrame
+    if not f then
+        return
+    end
+    local on = not (FBT.db and FBT.db.enabled == false)
+    if on == self.listening then
+        return
+    end
+    self.listening = on
+    if on then
+        f:RegisterEvent("PLAYER_MONEY")
+        f:RegisterEvent("CHAT_MSG_LOOT")
+        f:RegisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
+        f:RegisterEvent("PLAYER_ENTERING_WORLD")
+        f:RegisterEvent("PLAYER_LOGIN")
+        f:RegisterEvent("PLAYER_LOGOUT")
+        Fn.SafeRegisterEvent(f, "MAIL_SHOW")
+        Fn.SafeRegisterEvent(f, "MAIL_CLOSED")
+        Fn.SafeRegisterEvent(f, "AUCTION_HOUSE_SHOW")
+        Fn.SafeRegisterEvent(f, "AUCTION_HOUSE_CLOSED")
+        Fn.SafeRegisterEvent(f, "MERCHANT_SHOW")
+        Fn.SafeRegisterEvent(f, "MERCHANT_CLOSED")
+        Fn.SafeRegisterEvent(f, "ZONE_CHANGED_NEW_AREA")
+        Fn.SafeRegisterEvent(f, "UPDATE_INSTANCE_INFO")
+        Fn.SafeRegisterEvent(f, "ADDON_LOADED")
+        return
+    end
+    f:UnregisterAllEvents()
+    f:RegisterEvent("PLAYER_LOGOUT")
+end
+
 function Farm:Initialize()
     if self.initialized then
         return
@@ -2221,6 +2257,8 @@ function Farm:Initialize()
         Farm:OnEvent(event, ...)
     end)
     self.eventFrame = f
+    self.listening = true
+    self:SyncListening()
 
     local core = self.Core()
     if core and core.RegisterCallback then

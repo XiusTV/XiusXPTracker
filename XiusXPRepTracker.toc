@@ -1,10 +1,10 @@
 ## Interface: 120100, 16001
-## Title: |cffFFD100Xius|r XP/Rep Tracker
+## Title: |cffFFD100Xius|r Tracker
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
-## Notes: HUD card for XP, reputation, farm GPH, and session stats. Type /xxp
+## Notes: HUD card for XP, reputation, farm GPH, session stats, and kill streaks. Type /xxp or /xkill
 ## Author: Xius
-## Version: 1.10.0
-## SavedVariables: XiusXPRepTrackerDB
+## Version: 1.11.0
+## SavedVariables: XiusXPRepTrackerDB, XiusKillStreakDB
 ## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB
 ## Category: User Interface
 ## Group: XiusCore
@@ -15,5 +15,6 @@ Config.lua
 Core.lua
 BGStats.lua
 Farm.lua
+KillStreak.lua
 Shell.lua
 Libs/SettingsGlue.lua

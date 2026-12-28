@@ -1,0 +1,21 @@
+{
+  "flavors": ["forever"],
+  "diagnostics": {
+    "enable": ["need-check-nil", "wrong-flavor-api"]
+  },
+  "globals": {
+    "read": [
+      "TargetFrame_Update",
+      "FocusFrame_Update",
+      "SecureUnitButtonMixin",
+      "ActionButton_GetPagedID",
+      "PutItemInSlot",
+      "EquipmentManagerIgnoreSlotForSave",
+      "EquipmentManagerUnignoreSlotForSave",
+      "REAGENTBANK_CONTAINER",
+      "CUSTOM_CLASS_COLORS",
+      "GetNumFriends",
+      "ConfirmSummon"
+    ]
+  }
+}
