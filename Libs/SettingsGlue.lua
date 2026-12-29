@@ -20,10 +20,12 @@ if not Lib or not Lib.RegisterModule then
 end
 
 local SUB_TABS = {
-    { id = "general", text = "General", width = 104 },
-    { id = "xprep", text = "XP & Reputation", width = 148 },
-    { id = "farm", text = "Farm / GPH", width = 118 },
-    { id = "killstreak", text = "Kill Streak", width = 108 },
+    { id = "general", text = "General", width = 82 },
+    { id = "xprep", text = "XP & Rep", width = 88 },
+    { id = "farm", text = "Farm / GPH", width = 94 },
+    { id = "killstreak", text = "Kill Streak", width = 90 },
+    { id = "bufftracker", text = "Buff Tracker", width = 98 },
+    { id = "spellupgrade", text = "Spell Upgrade", width = 104 },
 }
 
 local KS_SOUND_CHANNEL_ITEMS = {
@@ -177,6 +179,12 @@ local function BuildGeneralTab(api, db, Apply, Bool)
         db.islandHoverDelay = math.floor((n * 100) + 0.5) / 100
         Apply("islandHoverDelay")
     end, "Grace period after the cursor leaves before the island collapses, so Reset / gear / faction menus stay usable.")
+
+    api:AddSection("Flight & World Refresh")
+    Bool("worldRefreshAlert", "World refresh countdown", "Shows a countdown when WoW Forever announces a world refresh. Stays hidden if this client has no refresh timer.")
+    Bool("flightTimer", "Flight timer", "Shows the flight countdown. Xius Maps draws the full route timer when that addon is loaded.")
+    Bool("flightFlash", "Flash taskbar before landing", "Flashes the game icon shortly before a flight lands.")
+    Bool("killsToLevelTip", "Kills to level on mob tooltips", "Lets Xius Tooltip show about how many kills of that mob remain to the next level.")
 
     api:AddSection("Lock & Expansion")
     Bool("isLocked", "Lock XP/rep card", "Prevents resizing. Unlock Frames in /xius still moves it.")
@@ -783,7 +791,7 @@ Lib:RegisterModule({
     hidePageTitle = true,
     activeSubTab = "general",
     subTabs = SUB_TABS,
-    slashCommands = { "/xxp", "/xt", "/xiusxp", "/xrep", "/xxr", "/xkill", "/xks", "/xiuskillstreak" },
+    slashCommands = { "/xxp", "/xt", "/xiusxp", "/xrep", "/xxr", "/xkill", "/xks", "/xiuskillstreak", "/xbt", "/xbuff", "/xpp", "/xpbuff", "/xspell", "/xsu", "/xspellranks" },
     defaults = FBT.defaults,
     getDB = function()
         return FBT.db
@@ -825,7 +833,7 @@ Lib:RegisterModule({
             FBT.KillStreak:SetUnlocked(true)
         end
     end,
-    buildContent = function(_, api, spec, tabId)
+    buildContent = function(host, api, spec, tabId)
         local db = FBT.db
         if not db then
             api:AddNote("Tracker is still loading. Close this window and open it again.")
@@ -864,6 +872,18 @@ Lib:RegisterModule({
             BuildFarmTab(api, db, Apply, Bool)
         elseif subTab == "killstreak" then
             BuildKillStreakTab(api)
+        elseif subTab == "bufftracker" then
+            if FBT.BuffTracker and FBT.BuffTracker.Options and FBT.BuffTracker.Options.BuildTab then
+                FBT.BuffTracker.Options.BuildTab(api)
+            else
+                api:AddNote("Buff Tracker module is not loaded.")
+            end
+        elseif subTab == "spellupgrade" then
+            if FBT.SpellUpgrade and FBT.SpellUpgrade.BuildTab then
+                FBT.SpellUpgrade.BuildTab(host, api)
+            else
+                api:AddNote("Spell Upgrade module is not loaded.")
+            end
         else
             BuildGeneralTab(api, db, Apply, Bool)
         end

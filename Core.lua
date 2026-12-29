@@ -6615,6 +6615,7 @@ function FBT:ApplySettings(key)
     end
     if key == nil or key == "enabled" then
         self:ApplyVisibility()
+        self:SyncTrackingEvents()
     end
     self:Refresh()
 end
@@ -7933,8 +7934,82 @@ function Fn.OnCombatLeave()
     FBT:HideBlizzardTrackingBars(true)
 end
 
+function FBT:SyncTrackingEvents()
+    local f = S.trackFrame
+    if not f then
+        return
+    end
+    local xpOn = not (self.db and self.db.enabled == false)
+    local streakOn = self.KillStreak and self.KillStreak.GetDB and self.KillStreak:GetDB()
+    streakOn = streakOn and streakOn.enabled and true or false
+    local live = {
+        "PLAYER_XP_UPDATE",
+        "PLAYER_LEVEL_UP",
+        "UPDATE_FACTION",
+        "PLAYER_MONEY",
+        "PLAYER_UPDATE_RESTING",
+    }
+    for i = 1, #live do
+        if xpOn then
+            f:RegisterEvent(live[i])
+        else
+            f:UnregisterEvent(live[i])
+        end
+    end
+    if xpOn or streakOn then
+        f:RegisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
+        f:RegisterEvent("QUEST_TURNED_IN")
+    else
+        f:UnregisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
+        f:UnregisterEvent("QUEST_TURNED_IN")
+    end
+    local optional = {
+        "UPDATE_EXHAUSTION",
+        "MAJOR_FACTION_RENOWN_LEVEL_CHANGED",
+        "EDIT_MODE_LAYOUT_UPDATED",
+        "UPDATE_INSTANCE_INFO",
+        "QUEST_LOG_UPDATE",
+        "QUEST_ACCEPTED",
+        "QUEST_REMOVED",
+        "UNIT_QUEST_LOG_CHANGED",
+        "PLAYER_REGEN_DISABLED",
+        "PLAYER_REGEN_ENABLED",
+        "ZONE_CHANGED_NEW_AREA",
+    }
+    for i = 1, #optional do
+        if xpOn then
+            Fn.SafeRegisterEvent(f, optional[i])
+        else
+            pcall(f.UnregisterEvent, f, optional[i])
+        end
+    end
+    local core = _G.XiusCore
+    if type(core) == "table" and type(core.RegisterCallback) == "function" then
+        if xpOn or streakOn then
+            core:RegisterCallback("XIUS_COMBAT_ENTER", S, Fn.OnCombatEnter)
+            core:RegisterCallback("XIUS_COMBAT_LEAVE", S, Fn.OnCombatLeave)
+            core:RegisterCallback("XIUS_ZONE_UPDATED", S, Fn.OnZoneUpdated)
+        elseif type(core.UnregisterCallback) == "function" then
+            core:UnregisterCallback("XIUS_COMBAT_ENTER", S)
+            core:UnregisterCallback("XIUS_COMBAT_LEAVE", S)
+            core:UnregisterCallback("XIUS_ZONE_UPDATED", S)
+        end
+        if xpOn then
+            core:RegisterCallback("XIUS_QUESTLOG_UPDATED", S, S._onQuestLog or function()
+                if FBT.db and FBT.db.enabled == false then
+                    return
+                end
+                Fn.QueueQuestPredictionScan()
+            end)
+        elseif type(core.UnregisterCallback) == "function" then
+            core:UnregisterCallback("XIUS_QUESTLOG_UPDATED", S)
+        end
+    end
+end
+
 function FBT:RegisterTracking()
     local f = CreateFrame("Frame")
+    S.trackFrame = f
     f:RegisterEvent("PLAYER_XP_UPDATE")
     f:RegisterEvent("PLAYER_LEVEL_UP")
     f:RegisterEvent("UPDATE_FACTION")
@@ -7959,12 +8034,13 @@ function FBT:RegisterTracking()
     local useCoreQuest = useCoreBus and core.UseService and core:UseService("QuestCache")
     if useCoreQuest then
         S.questCache = useCoreQuest
-        core:RegisterCallback("XIUS_QUESTLOG_UPDATED", S, function()
+        S._onQuestLog = function()
             if FBT.db and FBT.db.enabled == false then
                 return
             end
             Fn.QueueQuestPredictionScan()
-        end)
+        end
+        core:RegisterCallback("XIUS_QUESTLOG_UPDATED", S, S._onQuestLog)
     else
         Fn.SafeRegisterEvent(f, "QUEST_LOG_UPDATE")
         Fn.SafeRegisterEvent(f, "QUEST_ACCEPTED")
@@ -7975,9 +8051,10 @@ function FBT:RegisterTracking()
     Fn.SafeRegisterEvent(f, "MAJOR_FACTION_RENOWN_LEVEL_CHANGED")
     Fn.SafeRegisterEvent(f, "EDIT_MODE_LAYOUT_UPDATED")
     Fn.SafeRegisterEvent(f, "UPDATE_INSTANCE_INFO")
+    FBT:SyncTrackingEvents()
     f:SetScript("OnEvent", function(_, event, ...)
-        -- Forward shared combat/XP/quest/world events to internal KillStreak module
-        -- before XP card soft-disable so kill streaks still work if the XP bar is hidden.
+        -- Forward shared combat/XP/quest/world/level-up events to internal modules
+        -- before XP card soft-disable so kill streaks & spell upgrade still work if the XP bar is hidden.
         if FBT.KillStreak then
             if event == "CHAT_MSG_COMBAT_XP_GAIN" then
                 FBT.KillStreak:OnXPGain(...)
@@ -7986,6 +8063,9 @@ function FBT:RegisterTracking()
             elseif event == "PLAYER_ENTERING_WORLD" then
                 FBT.KillStreak:OnEnteringWorld()
             end
+        end
+        if event == "PLAYER_LEVEL_UP" and FBT.SpellUpgrade and FBT.SpellUpgrade.OnLevelUp then
+            FBT.SpellUpgrade.OnLevelUp()
         end
         -- Soft-disable: keep PEW/LOGOUT/TIME_PLAYED for SV integrity; skip UI/session work.
         if FBT.db and FBT.db.enabled == false

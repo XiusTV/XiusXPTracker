@@ -22,6 +22,9 @@ end
 FBT.ADDON = ADDON
 FBT.TITLE = "Xius Tracker"
 FBT.DB_VERSION = 24
+_G.XiusTracker = _G.XiusTracker or FBT
+_G.XiusTracker.hasEmbeddedBuffTracker = true
+_G.XiusTracker.hasEmbeddedSpellUpgrade = true
 
 FBT.defaults = {
     dbVersion = 23,
@@ -70,6 +73,10 @@ FBT.defaults = {
     showTTL = true,
     showOverallTTL = true,
     showKTL = true,
+    killsToLevelTip = true,
+    worldRefreshAlert = true,
+    flightTimer = true,
+    flightFlash = true,
     showQTL = true,
     showGoldSession = true,
     showGoldHour = true,
@@ -805,8 +812,12 @@ function FBT:HandleSlash(msg)
         end
     elseif msg == "killstreak" or msg == "streak" or msg == "ks" then
         self:OpenOptions("killstreak")
+    elseif msg == "buff" or msg == "buffs" or msg == "bufftracker" then
+        self:OpenOptions("bufftracker")
+    elseif msg == "spell" or msg == "spells" or msg == "spellupgrade" or msg == "ranks" then
+        self:OpenOptions("spellupgrade")
     else
-        self:Print("Commands: /xxp config  |  /xxp lock  |  /xxp unlock  |  /xxp panel  |  /xxp reset  |  /xxp farm  |  /xxp bg  |  /xxp resetbg  |  /xxp killstreak  |  /xkill")
+        self:Print("Commands: /xxp config  |  /xxp lock  |  /xxp unlock  |  /xxp panel  |  /xxp reset  |  /xxp farm  |  /xxp bg  |  /xxp resetbg  |  /xxp killstreak  |  /xxp buffs  |  /xxp spells  |  /xkill  |  /xbt  |  /xspell")
     end
 end
 

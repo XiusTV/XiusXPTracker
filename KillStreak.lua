@@ -1576,6 +1576,9 @@ function KS:SetEnabled(value)
         end
     end
     self:UpdateCounter()
+    if FBT and FBT.SyncTrackingEvents then
+        FBT:SyncTrackingEvents()
+    end
 end
 
 function KS:SetShowCounter(value)
@@ -1671,6 +1674,9 @@ function KS:ApplySettings()
     self:ApplyCounterPosition()
     self:UpdateLock()
     self:UpdateCounter()
+    if FBT and FBT.SyncTrackingEvents then
+        FBT:SyncTrackingEvents()
+    end
 end
 
 -- ==========================================================================

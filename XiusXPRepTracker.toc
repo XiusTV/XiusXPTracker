@@ -1,11 +1,11 @@
 ## Interface: 120100, 16001
 ## Title: |cffFFD100Xius|r Tracker
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
-## Notes: HUD card for XP, reputation, farm GPH, session stats, and kill streaks. Type /xxp or /xkill
+## Notes: HUD card for XP, reputation, farm GPH, session stats, kill streaks, buff reminders, and spell rank upgrades. Type /xxp, /xkill, /xbt, or /xspell
 ## Author: Xius
-## Version: 1.11.0
-## SavedVariables: XiusXPRepTrackerDB, XiusKillStreakDB
-## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB
+## Version: 2.0.0
+## SavedVariables: XiusXPRepTrackerDB, XiusKillStreakDB, XiusBuffTrackerDB
+## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB, XiusBuffTrackerCharDB, XiusSpellUpgradeDB
 ## Category: User Interface
 ## Group: XiusCore
 ## Dependencies: XiusCore
@@ -13,8 +13,25 @@
 
 Config.lua
 Core.lua
+WorldRefresh.lua
+FlightWatch.lua
+KillsToLevel.lua
 BGStats.lua
 Farm.lua
 KillStreak.lua
+Modules\BuffTracker\Core.lua
+Modules\BuffTracker\BuffData.lua
+Modules\BuffTracker\Engine.lua
+Modules\BuffTracker\Display.lua
+Modules\BuffTracker\CampfireHelper.lua
+Modules\BuffTracker\Options.lua
+Modules\BuffAssignments.lua
+Modules\BuffAssignmentsUI.lua
+Modules\SpellUpgrade\Config.lua
+Modules\SpellUpgrade\Ranks.lua
+Modules\SpellUpgrade\Scanner.lua
+Modules\SpellUpgrade\Core.lua
+Modules\SpellUpgrade\Window.lua
+Modules\SpellUpgrade\Settings.lua
 Shell.lua
 Libs/SettingsGlue.lua
