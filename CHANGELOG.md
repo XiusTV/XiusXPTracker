@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.1
+
+### Added
+- Darkspear Islands battleground (mapID 2997) support in BGStats.
+- WoW Forever custom elixir and scroll aura IDs in BuffData.
+
+### Fixed
+- Replaced legacy GetTalentTabInfo inspection with Forever C_Traits Camelot tree inspection for spec-aware buff auto-assign.
+- Per-unit Camp Benefits (1229741) tooltip scanning with Enchanted Lute (279976) false-positive filtering.
+
+
 ## 1.11.0
 
 ### Added
@@ -16,7 +27,7 @@
 ### Added
 - Farm session tracking with safe gold, estimated loot value, Gold/Hr, and a compact GPH row on the expanding tracker.
 - Hover breakdown for safe gold, estimated loot, session time, optional gold-goal ETA, and hourly instance count with drop-off countdown.
-- Right-click farm menu plus `/xius` → XP & Rep → Farm / GPH controls for Start, Pause, Resume, New Session, and Reset.
+- Right-click farm menu plus `/xius` â†’ XP & Rep â†’ Farm / GPH controls for Start, Pause, Resume, New Session, and Reset.
 - Session loot list with value/newest sort, item tooltips, and per-item Auto / Vendor Only / Custom Price modes.
 - Rolling 5-instances-per-hour lockout, dungeon personal-best timer, last-30 session history, and typical-run medians after repeated clears.
 - Optional merchant Sell Session helper that vendors this session's flagged loot and leaves higher-value items in bags.
@@ -30,7 +41,7 @@
 
 ## 1.7.3
 ### Fixed
-- XP/Rep bar tooltips no longer show literal `ANCHOR_LEFT` text — `XiusCore.UI.ShowTooltip` now receives `(owner, anchor, title, body)` in the correct order
+- XP/Rep bar tooltips no longer show literal `ANCHOR_LEFT` text â€” `XiusCore.UI.ShowTooltip` now receives `(owner, anchor, title, body)` in the correct order
 - Options open is deferred safely through combat when needed
 
 ## 1.7.2
@@ -41,9 +52,9 @@
 
 ## 1.7.0
 ### Added
-- **Lifetime battleground Win/Loss** — account-wide `XiusXPRepTrackerDB.bgStats` (`["Warsong Gulch"] = { wins = 0, losses = 0 }`, etc.), keyed by English map name (localized name for unknown maps)
+- **Lifetime battleground Win/Loss** â€” account-wide `XiusXPRepTrackerDB.bgStats` (`["Warsong Gulch"] = { wins = 0, losses = 0 }`, etc.), keyed by English map name (localized name for unknown maps)
 - Match results detected from `GetBattlefieldWinner()` / `PVP_MATCH_COMPLETE` / `UPDATE_BATTLEFIELD_STATUS` against `UnitFactionGroup("player")`, counted once per match (`recordedThisMatch` guard, reload-safe)
-- Inside a PvP battleground only (`IsInInstance()` → `"pvp"`): `BG RECORD` / `BG WIN %` replace the REP / REP/HR stat slots, a `BG 14W - 6L (70.0%)` readout appears on the bar, and hover tooltips list the current map plus every tracked battleground
+- Inside a PvP battleground only (`IsInInstance()` â†’ `"pvp"`): `BG RECORD` / `BG WIN %` replace the REP / REP/HR stat slots, a `BG 14W - 6L (70.0%)` readout appears on the bar, and hover tooltips list the current map plus every tracked battleground
 - **Reset BG Stats** button (XP & Reputation tab, with confirmation), `/xxp resetbg`, and `/xxp bg` to list records. Normal **Reset Session** never touches BG records
 
 ### Changed
@@ -53,18 +64,18 @@
 Everything new since the GitHub **1.5.3** release (2026-11-16).
 
 ### Added
-- **Instance run timer** — `INSTANCE TIME` tracks each dungeon/raid entry separately from session time, with soft-reset / new-instance detection (`resetInstanceTimerOnEnter`)
-- **Max-level reputation fallback** — at cap, auto-picks the watched faction or the highest non-Exalted reputation (Friendship / Renown / Paragon aware)
-- **Standing badge + faction picker** — click the standing badge for AUTO (highest non-Exalted) or a manual faction; scrollable list with mousewheel on rows
-- **Career pace / Overall TTL** — per-character career XP stats (`XiusXPRepTrackerCharDB`) blend into a long-term time-to-level estimate
+- **Instance run timer** â€” `INSTANCE TIME` tracks each dungeon/raid entry separately from session time, with soft-reset / new-instance detection (`resetInstanceTimerOnEnter`)
+- **Max-level reputation fallback** â€” at cap, auto-picks the watched faction or the highest non-Exalted reputation (Friendship / Renown / Paragon aware)
+- **Standing badge + faction picker** â€” click the standing badge for AUTO (highest non-Exalted) or a manual faction; scrollable list with mousewheel on rows
+- **Career pace / Overall TTL** â€” per-character career XP stats (`XiusXPRepTrackerCharDB`) blend into a long-term time-to-level estimate
 - **Card scale** slider and richer auto-track options (ignore Exalted, only switch out of combat)
 - Dedicated **`XiusXPRepTracker_Forever.toc`** (Interface `16001`) plus modern interfaces `120100` / `120105` / `120107`
 - Addon icon texture and Xius-styled TOC title
 
 ### Fixed / Hardened
-- Max-level auto-rep no longer sticks on an Exalted watched faction when `SetWatchedFaction` is blocked (combat / API) — displays the scanned best faction directly
+- Max-level auto-rep no longer sticks on an Exalted watched faction when `SetWatchedFaction` is blocked (combat / API) â€” displays the scanned best faction directly
 - Secret `IsInInstance` results no longer wipe a live instance timer on `/reload`
-- Collapsed card ↔ expanded drawer seam stays gap-free when card height changes
+- Collapsed card â†” expanded drawer seam stays gap-free when card height changes
 - Faction / standing / GUID / unit reads use Forever secret-value guards throughout
 - Strict **XiusCore** dependency (no deprecated `XiusUI` fallback)
 
@@ -126,7 +137,7 @@ Everything new since the GitHub **1.5.3** release (2026-11-16).
 - Added Settings access from the HUD (button + right-click the bar)
 
 ## 1.3.0
-- Optional **separate stats box** — keep the XP/rep bar collapsed and show all metrics in a movable panel (`/xt panel` or options)
+- Optional **separate stats box** â€” keep the XP/rep bar collapsed and show all metrics in a movable panel (`/xt panel` or options)
 - Default remains hover-to-expand on the XP/rep card
 - Added **Quests to Level** estimate (average of the last 5 quest turn-in XP rewards)
 - Session rep and Exalted / max timers wired into the stats grid

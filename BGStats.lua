@@ -47,6 +47,7 @@ BG.MAP_NAMES = {
     [1191] = "Ashran",
     [1537] = "Korrak's Revenge",
     [2345] = "Deephaul Ravine",
+    [2997] = "Darkspear Islands",
 }
 
 -- Pre-seeded so every common map shows up as { wins = 0, losses = 0 } in the SavedVariable.
@@ -54,6 +55,7 @@ BG.SEED_NAMES = {
     "Alterac Valley",
     "Warsong Gulch",
     "Arathi Basin",
+    "Darkspear Islands",
     "Eye of the Storm",
     "Strand of the Ancients",
     "Isle of Conquest",

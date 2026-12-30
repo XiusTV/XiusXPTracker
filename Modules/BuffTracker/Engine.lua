@@ -234,6 +234,9 @@ local function ContentVisible(db)
     if not db.enabled then
         return false
     end
+    if _G.UnitIsDeadOrGhost and Fn.Readable(Fn.SafeCall(_G.UnitIsDeadOrGhost, "player"), "boolean") == true then
+        return false
+    end
     if db.hideInCombat then
         local inCombat = false
         if InCombatLockdown then
@@ -1077,6 +1080,9 @@ end
 
 local EXTRA_EVENTS = {
     "PLAYER_ENTERING_WORLD",
+    "PLAYER_DEAD",
+    "PLAYER_ALIVE",
+    "PLAYER_UNGHOST",
     "UNIT_PET",
     "PET_BAR_UPDATE",
     "READY_CHECK",
@@ -1189,6 +1195,9 @@ function Engine.OnLoaded()
                 for k in pairs(snoozed) do
                     snoozed[k] = nil
                 end
+            elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+                Engine.Refresh(true)
+                return
             elseif event == "READY_CHECK" then
                 readyCheckActive = true
             elseif event == "READY_CHECK_FINISHED" then

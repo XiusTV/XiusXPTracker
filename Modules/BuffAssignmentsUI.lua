@@ -185,47 +185,148 @@ local function SetEdgeThickness(edges, t)
     edges[4]:SetWidth(t)
 end
 
-local function AnchorBarTooltip(tt, owner, avoidPopout)
-    if BA.DB().barOrientation == "HORIZONTAL" and barFrame then
-        local _, cy = barFrame:GetCenter()
-        cy = cy or 0
-        local screenH = UIParent and UIParent:GetHeight() or 1080
-        local barTopHalf = cy >= (screenH * 0.5)
-        -- When pop-out opens below (bar in upper half), place tooltip above so they never overlap
-        if avoidPopout then
-            if barTopHalf then
-                tt:SetOwner(owner, "ANCHOR_TOP", 0, 6)
-            else
-                tt:SetOwner(owner, "ANCHOR_BOTTOM", 0, -6)
-            end
-        else
-            if barTopHalf then
-                tt:SetOwner(owner, "ANCHOR_BOTTOM", 0, -6)
-            else
-                tt:SetOwner(owner, "ANCHOR_TOP", 0, 6)
-            end
+local function SafeCoord(v)
+    if v == nil then
+        return nil
+    end
+    if type(_G.issecretvalue) == "function" then
+        local ok, sec = pcall(_G.issecretvalue, v)
+        if ok and sec then
+            return nil
         end
-    elseif barFrame then
-        if avoidPopout then
-            local _, cy = barFrame:GetCenter()
-            cy = cy or 0
-            local screenH = UIParent and UIParent:GetHeight() or 1080
-            if cy >= (screenH * 0.5) then
-                tt:SetOwner(owner, "ANCHOR_BOTTOM", 0, -6)
+    end
+    return type(v) == "number" and v or nil
+end
+
+local function AnchorBarTooltip(tt, owner, avoidPopout, isPopoutBtn)
+    if not tt or not owner then
+        return
+    end
+    if not barFrame then
+        tt:SetOwner(owner, "ANCHOR_RIGHT")
+        return
+    end
+
+    local screenW = SafeCoord(UIParent and UIParent:GetWidth()) or 1920
+    local screenH = SafeCoord(UIParent and UIParent:GetHeight()) or 1080
+    local bLeft = SafeCoord(barFrame:GetLeft()) or 0
+    local bRight = SafeCoord(barFrame:GetRight()) or 0
+    local bTop = SafeCoord(barFrame:GetTop()) or 0
+    local bBot = SafeCoord(barFrame:GetBottom()) or 0
+    local bCx = SafeCoord(barFrame:GetCenter()) or ((bLeft + bRight) * 0.5)
+    local _, bCyRaw = barFrame:GetCenter()
+    local bCy = SafeCoord(bCyRaw) or ((bTop + bBot) * 0.5)
+
+    local popShown = popoutFrame and popoutFrame:IsShown()
+    local pLeft = popShown and SafeCoord(popoutFrame:GetLeft()) or nil
+    local pRight = popShown and SafeCoord(popoutFrame:GetRight()) or nil
+    local pTop = popShown and SafeCoord(popoutFrame:GetTop()) or nil
+    local pBot = popShown and SafeCoord(popoutFrame:GetBottom()) or nil
+
+    local roomTop = screenH - bTop
+    local roomBot = bBot
+    local roomLeft = bLeft
+    local roomRight = screenW - bRight
+
+    tt:SetOwner(owner, "ANCHOR_NONE")
+    tt:ClearAllPoints()
+
+    if BA.DB().barOrientation == "HORIZONTAL" then
+        local barTopHalf = bCy >= (screenH * 0.5)
+        if isPopoutBtn and popShown then
+            -- Hovering a popout row under/over a horizontal bar: anchor to the side of the popout with most room
+            local pRoomRight = pRight and (screenW - pRight) or roomRight
+            local pRoomLeft = pLeft or roomLeft
+            if pRoomRight >= 240 or pRoomRight >= pRoomLeft then
+                tt:SetPoint("TOPLEFT", popoutFrame, "TOPRIGHT", 8, 0)
             else
-                tt:SetOwner(owner, "ANCHOR_TOP", 0, 6)
+                tt:SetPoint("TOPRIGHT", popoutFrame, "TOPLEFT", -8, 0)
+            end
+        elseif avoidPopout or popShown then
+            -- Popout opens below when barTopHalf, above when not barTopHalf; place tooltip on opposite side if room allows, else to the side
+            if barTopHalf then
+                if roomTop >= 170 then
+                    tt:SetPoint("BOTTOM", barFrame, "TOP", 0, 8)
+                elseif roomRight >= 240 or roomRight >= roomLeft then
+                    tt:SetPoint("TOPLEFT", barFrame, "TOPRIGHT", 10, 0)
+                else
+                    tt:SetPoint("TOPRIGHT", barFrame, "TOPLEFT", -10, 0)
+                end
+            else
+                if roomBot >= 170 then
+                    tt:SetPoint("TOP", barFrame, "BOTTOM", 0, -8)
+                elseif roomRight >= 240 or roomRight >= roomLeft then
+                    tt:SetPoint("BOTTOMLEFT", barFrame, "BOTTOMRIGHT", 10, 0)
+                else
+                    tt:SetPoint("BOTTOMRIGHT", barFrame, "BOTTOMLEFT", -10, 0)
+                end
             end
         else
-            local cx = barFrame:GetCenter() or 0
-            local screenW = UIParent and UIParent:GetWidth() or 1920
-            if cx >= (screenW * 0.5) then
-                tt:SetOwner(owner, "ANCHOR_LEFT", -6, 0)
+            if barTopHalf and roomBot >= 170 then
+                tt:SetPoint("TOP", barFrame, "BOTTOM", 0, -8)
+            elseif (not barTopHalf) and roomTop >= 170 then
+                tt:SetPoint("BOTTOM", barFrame, "TOP", 0, 8)
+            elseif roomRight >= 240 or roomRight >= roomLeft then
+                tt:SetPoint("TOPLEFT", barFrame, "TOPRIGHT", 10, 0)
             else
-                tt:SetOwner(owner, "ANCHOR_RIGHT", 6, 0)
+                tt:SetPoint("TOPRIGHT", barFrame, "TOPLEFT", -10, 0)
             end
         end
     else
-        tt:SetOwner(owner, "ANCHOR_RIGHT")
+        -- Vertical bar: popout opens LEFT when bar is in right half, RIGHT when bar is in left half
+        local barRightHalf = bCx >= (screenW * 0.5)
+        if isPopoutBtn and popShown then
+            local pRoomLeft = pLeft or 0
+            local pRoomRight = pRight and (screenW - pRight) or 0
+            local pRoomBot = pBot or 0
+            local pRoomTop = pTop and (screenH - pTop) or 0
+            if barRightHalf then
+                if pRoomLeft >= 240 then
+                    tt:SetPoint("TOPRIGHT", popoutFrame, "TOPLEFT", -8, 0)
+                elseif pRoomBot >= 150 then
+                    tt:SetPoint("TOP", popoutFrame, "BOTTOM", 0, -8)
+                elseif pRoomTop >= 150 then
+                    tt:SetPoint("BOTTOM", popoutFrame, "TOP", 0, 8)
+                else
+                    tt:SetPoint("TOPLEFT", barFrame, "TOPRIGHT", 10, 0)
+                end
+            else
+                if pRoomRight >= 240 then
+                    tt:SetPoint("TOPLEFT", popoutFrame, "TOPRIGHT", 8, 0)
+                elseif pRoomBot >= 150 then
+                    tt:SetPoint("TOP", popoutFrame, "BOTTOM", 0, -8)
+                elseif pRoomTop >= 150 then
+                    tt:SetPoint("BOTTOM", popoutFrame, "TOP", 0, 8)
+                else
+                    tt:SetPoint("TOPRIGHT", barFrame, "TOPLEFT", -10, 0)
+                end
+            end
+        elseif avoidPopout or popShown then
+            -- Anchor on the opposite horizontal side of barFrame from the popout; never over sibling bar buttons
+            if barRightHalf then
+                if roomRight >= 220 then
+                    tt:SetPoint("TOPLEFT", barFrame, "TOPRIGHT", 10, 0)
+                elseif roomBot >= 170 then
+                    tt:SetPoint("TOP", barFrame, "BOTTOM", 0, -8)
+                else
+                    tt:SetPoint("BOTTOM", barFrame, "TOP", 0, 8)
+                end
+            else
+                if roomLeft >= 220 then
+                    tt:SetPoint("TOPRIGHT", barFrame, "TOPLEFT", -10, 0)
+                elseif roomBot >= 170 then
+                    tt:SetPoint("TOP", barFrame, "BOTTOM", 0, -8)
+                else
+                    tt:SetPoint("BOTTOM", barFrame, "TOP", 0, 8)
+                end
+            end
+        else
+            if barRightHalf then
+                tt:SetPoint("TOPRIGHT", barFrame, "TOPLEFT", -10, 0)
+            else
+                tt:SetPoint("TOPLEFT", barFrame, "TOPRIGHT", 10, 0)
+            end
+        end
     end
 end
 
@@ -296,6 +397,10 @@ local function ShowCellTooltip(btn)
         if #eList > cap then
             tt:AddLine(format("  ...and %d more", #eList - cap), 0.72, 0.72, 0.72)
         end
+    end
+    if btn._classToken and BA.PlayerClass() == "PALADIN" then
+        tt:AddLine(" ")
+        tt:AddLine("Left-Click: Cast  |  Scroll Wheel: Cycle Blessing", 0.72, 0.72, 0.72)
     end
     tt:Show()
 end
@@ -520,6 +625,24 @@ local function CycleKey(list, current, delta)
     return list[nextIdx]
 end
 
+local function LearnedAuraCycle()
+    local list = { "none" }
+    local known = BA.KnownAuras and BA.KnownAuras() or {}
+    for i = 1, #known do
+        list[#list + 1] = known[i]
+    end
+    return list
+end
+
+local function LearnedBlessingCycle()
+    local list = { "none" }
+    local known = BA.KnownBlessings and BA.KnownBlessings() or {}
+    for i = 1, #known do
+        list[#list + 1] = known[i]
+    end
+    return list
+end
+
 ---------------------------------------------------------------------------
 -- Hover Side Pop-Out Player Rows (LOW strata, barLevel + 5, Auto-Flip)
 ---------------------------------------------------------------------------
@@ -580,6 +703,10 @@ local function AcquirePopBtn(index)
     local btn = CreateFrame("Button", "XiusTrackerPopBtn" .. index, popoutFrame, "SecureActionButtonTemplate")
     btn:SetSize(POP_ROW_W, POP_H)
     btn:RegisterForClicks("AnyDown", "AnyUp")
+    btn:SetAttribute("checkselfcast", false)
+    btn:SetAttribute("checkfocuscast", false)
+    btn:SetAttribute("checkmouseovercast", false)
+    btn:EnableMouseWheel(true)
 
     local bg = btn:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
@@ -626,10 +753,10 @@ local function AcquirePopBtn(index)
         if _G.GameTooltip and self._member then
             local m = self._member
             local tt = _G.GameTooltip
-            tt:SetOwner(self, "ANCHOR_TOP")
+            AnchorBarTooltip(tt, self, true, true)
             tt:SetText(m.name .. " (" .. tostring(m.role or "?") .. ")", 1, 0.82, 0)
             tt:AddLine("Left-Click: Cast Single Blessing", 0.45, 0.95, 0.55)
-            tt:AddLine("Right-Click: Cycle Player Override  |  Shift+Right: Toggle Tank", 0.72, 0.72, 0.72)
+            tt:AddLine("Scroll / Right-Click: Cycle Override  |  Shift+Right: Toggle Tank", 0.72, 0.72, 0.72)
             tt:Show()
         end
     end)
@@ -638,6 +765,18 @@ local function AcquirePopBtn(index)
             _G.GameTooltip:Hide()
         end
         SchedulePopoutClose()
+    end)
+    btn:SetScript("OnMouseWheel", function(self, delta)
+        if BA.InLockdown() or not self._member or BA.PlayerClass() ~= "PALADIN" then
+            return
+        end
+        local myName = BA.PlayerName()
+        local cur = BA.GetPlayerOverride(myName, self._member.name) or "none"
+        local nextKey = CycleKey(LearnedBlessingCycle(), cur, delta > 0 and -1 or 1)
+        BA.SetPlayerOverride(myName, self._member.name, nextKey, false)
+        if popActiveClass and self._anchorBtn then
+            UI.ShowClassPopout(self._anchorBtn, popActiveClass)
+        end
     end)
     btn:SetScript("PostClick", function(self, mouseBtn, down)
         if down or mouseBtn ~= "RightButton" or BA.InLockdown() then
@@ -780,6 +919,9 @@ local function EnsureBuffBar()
     auraBtn:SetSize(BAR_ROW_W, ROW_H)
     auraBtn:SetPoint("TOPLEFT", barFrame, "TOPLEFT", BAR_PAD, -BAR_PAD)
     auraBtn:RegisterForClicks("AnyDown", "AnyUp")
+    auraBtn:SetAttribute("checkselfcast", false)
+    auraBtn:SetAttribute("checkfocuscast", false)
+    auraBtn:SetAttribute("checkmouseovercast", false)
     auraBtn:EnableMouseWheel(true)
 
     local abg = auraBtn:CreateTexture(nil, "BACKGROUND")
@@ -801,11 +943,17 @@ local function EnsureBuffBar()
     aText:SetWordWrap(false)
     auraBtn.label = aText
 
-    auraBtn:SetScript("OnMouseWheel", function(_, delta)
-        if BA.InLockdown() then return end
+    auraBtn:SetScript("OnMouseWheel", function(self, delta)
+        if BA.InLockdown() or BA.PlayerClass() ~= "PALADIN" then return end
         local myName = BA.PlayerName()
         local cur = BA.GetAuraAssignment(myName)
-        BA.SetAuraAssignment(myName, CycleKey(AURA_ORDER, cur, delta > 0 and -1 or 1), false)
+        BA.SetAuraAssignment(myName, CycleKey(LearnedAuraCycle(), cur, delta > 0 and -1 or 1), false)
+        if _G.GameTooltip and _G.GameTooltip:IsOwned(self) then
+            local sa = State.selfAura
+            _G.GameTooltip:SetText(sa and sa.label or "Aura Slot", 1, 0.82, 0)
+            _G.GameTooltip:AddLine("Left-Click: Cast Assigned Aura  |  Scroll Wheel: Cycle Aura", 0.72, 0.72, 0.72)
+            _G.GameTooltip:Show()
+        end
     end)
     auraBtn:SetScript("OnEnter", function(self)
         if not _G.GameTooltip then return end
@@ -813,7 +961,7 @@ local function EnsureBuffBar()
         AnchorBarTooltip(tt, self)
         local sa = State.selfAura
         tt:SetText(sa and sa.label or "Aura Slot", 1, 0.82, 0)
-        tt:AddLine("Left-Click: Cast Assigned Aura  |  Scroll: Cycle Aura", 0.72, 0.72, 0.72)
+        tt:AddLine("Left-Click: Cast Assigned Aura  |  Scroll Wheel: Cycle Aura", 0.72, 0.72, 0.72)
         tt:Show()
     end)
     auraBtn:SetScript("OnLeave", function(self)
@@ -825,6 +973,9 @@ local function EnsureBuffBar()
     smartBtn:SetSize(BAR_ROW_W, ROW_H)
     smartBtn:SetPoint("TOPLEFT", auraBtn, "BOTTOMLEFT", 0, -ROW_GAP)
     smartBtn:RegisterForClicks("AnyDown", "AnyUp")
+    smartBtn:SetAttribute("checkselfcast", false)
+    smartBtn:SetAttribute("checkfocuscast", false)
+    smartBtn:SetAttribute("checkmouseovercast", false)
 
     local sbg = smartBtn:CreateTexture(nil, "BACKGROUND")
     sbg:SetAllPoints()
@@ -856,9 +1007,13 @@ local function EnsureBuffBar()
         AnchorBarTooltip(tt, self)
         tt:SetText("Smart Buff / Self", 1, 0.82, 0)
         local act = State.nextAction
+        local clickAct = State.smartClickAction or act
         if act then
             tt:AddLine("Next: " .. tostring(act.label or act.spellName), 0.45, 0.95, 0.55)
             tt:AddLine("Reason: " .. tostring(act.reason or ""), 0.85, 0.85, 0.85)
+        elseif clickAct then
+            tt:AddLine("All assigned buffs active.", 0.45, 0.95, 0.55)
+            tt:AddLine("Click to refresh: " .. tostring(clickAct.label or clickAct.spellName), 0.85, 0.85, 0.85)
         else
             tt:AddLine("All assigned buffs active.", 0.45, 0.95, 0.55)
         end
@@ -939,6 +1094,10 @@ local function AcquireClassBtn(index)
     local btn = CreateFrame("Button", "XiusTrackerClassBtn" .. index, barFrame, "SecureActionButtonTemplate")
     btn:SetSize(BAR_ROW_W, ROW_H)
     btn:RegisterForClicks("AnyDown", "AnyUp")
+    btn:SetAttribute("checkselfcast", false)
+    btn:SetAttribute("checkfocuscast", false)
+    btn:SetAttribute("checkmouseovercast", false)
+    btn:EnableMouseWheel(true)
 
     local bg = btn:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
@@ -976,6 +1135,21 @@ local function AcquireClassBtn(index)
         end
         if self._summary then
             ShowCellTooltip(self)
+        end
+    end)
+    btn:SetScript("OnMouseWheel", function(self, delta)
+        if BA.InLockdown() or not self._classToken or BA.PlayerClass() ~= "PALADIN" then
+            return
+        end
+        local myName = BA.PlayerName()
+        local cur = BA.GetClassAssignment(myName, self._classToken)
+        local nextKey = CycleKey(LearnedBlessingCycle(), cur, delta > 0 and -1 or 1)
+        BA.SetClassAssignment(myName, self._classToken, nextKey, false)
+        if _G.GameTooltip and _G.GameTooltip:IsOwned(self) and self._summary then
+            ShowCellTooltip(self)
+        end
+        if popActiveClass == self._classToken then
+            UI.ShowClassPopout(self, self._classToken)
         end
     end)
     btn:SetScript("OnLeave", function(self)
@@ -1591,11 +1765,16 @@ function UI.Refresh()
         if not locked then
             if sa and sa.spellName then
                 auraBtn:SetAttribute("type", "spell")
+                auraBtn:SetAttribute("type1", "spell")
+                auraBtn:SetAttribute("type2", "")
                 auraBtn:SetAttribute("spell", sa.spellName)
                 auraBtn:SetAttribute("unit", "player")
             else
                 auraBtn:SetAttribute("type", "")
+                auraBtn:SetAttribute("type1", "")
+                auraBtn:SetAttribute("type2", "")
                 auraBtn:SetAttribute("spell", nil)
+                auraBtn:SetAttribute("unit", nil)
             end
         end
     end
@@ -1626,12 +1805,17 @@ function UI.Refresh()
     end
 
     if not locked then
-        if act and act.spellName and act.unit then
+        local clickAct = State.smartClickAction or act
+        if clickAct and clickAct.spellName and clickAct.unit then
             smartBtn:SetAttribute("type", "spell")
-            smartBtn:SetAttribute("spell", act.spellName)
-            smartBtn:SetAttribute("unit", act.unit)
+            smartBtn:SetAttribute("type1", "spell")
+            smartBtn:SetAttribute("type2", "")
+            smartBtn:SetAttribute("spell", clickAct.spellName)
+            smartBtn:SetAttribute("unit", clickAct.unit)
         else
             smartBtn:SetAttribute("type", "")
+            smartBtn:SetAttribute("type1", "")
+            smartBtn:SetAttribute("type2", "")
             smartBtn:SetAttribute("spell", nil)
             smartBtn:SetAttribute("unit", nil)
         end
@@ -1669,10 +1853,14 @@ function UI.Refresh()
                     PositionClassBtn(btn, rowIdx)
                     if s.castSpellName and s.castUnit then
                         btn:SetAttribute("type", "spell")
+                        btn:SetAttribute("type1", "spell")
+                        btn:SetAttribute("type2", "")
                         btn:SetAttribute("spell", s.castSpellName)
                         btn:SetAttribute("unit", s.castUnit)
                     else
                         btn:SetAttribute("type", "")
+                        btn:SetAttribute("type1", "")
+                        btn:SetAttribute("type2", "")
                         btn:SetAttribute("spell", nil)
                         btn:SetAttribute("unit", nil)
                     end
@@ -1713,10 +1901,14 @@ function UI.Refresh()
                     PositionClassBtn(btn, rowIdx)
                     if s.castSpellName and s.castUnit then
                         btn:SetAttribute("type", "spell")
+                        btn:SetAttribute("type1", "spell")
+                        btn:SetAttribute("type2", "")
                         btn:SetAttribute("spell", s.castSpellName)
                         btn:SetAttribute("unit", s.castUnit)
                     else
                         btn:SetAttribute("type", "")
+                        btn:SetAttribute("type1", "")
+                        btn:SetAttribute("type2", "")
                         btn:SetAttribute("spell", nil)
                         btn:SetAttribute("unit", nil)
                     end

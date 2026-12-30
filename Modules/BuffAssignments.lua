@@ -559,80 +559,169 @@ function BA.KnownBlessings()
     return list
 end
 
+local AURA_CYCLE_ORDER = { "devotion", "retribution", "concentration", "shadow", "frost", "fire", "sanctity" }
+
+function BA.KnownAuras()
+    local list = {}
+    for _, key in ipairs(AURA_CYCLE_ORDER) do
+        local def = BA.PALADIN_AURAS[key]
+        if def and BA.PickRankForLevel(def.ranks, 60) then
+            list[#list + 1] = key
+        end
+    end
+    return list
+end
+
 ---------------------------------------------------------------------------
--- Camp Benefits Conflict Detection
+-- Camp Benefits Conflict Detection (Per-Unit, C_TooltipInfo + Scan Token)
 ---------------------------------------------------------------------------
 
-local campScanTip
-local function ReadCampBenefitsTooltip()
-    local skip = State.campSkip
-    skip.kings = false
-    skip.might = false
-    skip.wisdom = false
-    if not BA.DB().campBenefitsAware then
+local CAMP_BENEFIT_SPELL = 1229741
+local CAMP_ITEMS = {
+    { family = "kings",  id = 279967, name = "Fish Bowl" },
+    { family = "kings",  id = 279965, name = "Fishing Rack" },
+    { family = "kings",  id = 279966, name = "Fishing Hut" },
+    { family = "might",  id = 279960, name = "Lodestone" },
+    { family = "might",  id = 279948, name = "Rock Garden" },
+    { family = "might",  id = 279952, name = "Molten Foundry" },
+    { family = "wisdom", id = 279956, name = "Mana Well" },
+    { family = "wisdom", id = 279970, name = "Fermenter" },
+    { family = "wisdom", id = 279990, name = "Alchemy Laboratory" },
+    -- Non-blessing camp buffs: recognized to confirm readability without triggering blessing skips
+    { family = false,    id = 279976, name = "Enchanted Lute" },
+    { family = false,    id = 279944, name = "Sharpening Wheel" },
+    { family = false,    id = 279962, name = "Incense Candle" },
+    { family = false,    id = 279978, name = "Camp Tent" },
+    { family = false,    id = 279979, name = "Camp Chair" },
+    { family = false,    id = 279972, name = "Faction Banner" },
+    { family = false,    id = 279973, name = "Faction Banner" },
+    { family = false,    id = 279968, name = "First Aid Kit" },
+}
+local CAMP_EMPTY = { kings = false, might = false, wisdom = false }
+local campScanToken = 0
+local campCacheToken = 0
+local campUnitCache = {}
+
+local function ResolveCampItemNames()
+    for i = 1, #CAMP_ITEMS do
+        local item = CAMP_ITEMS[i]
+        if not item.localized then
+            local nm = (C_Item and C_Item.GetItemNameByID and SafeStr(SafeCall(C_Item.GetItemNameByID, item.id)))
+                or (_G.GetItemInfo and SafeStr(SafeCall(_G.GetItemInfo, item.id)))
+            if nm then
+                item.localized = nm
+            end
+        end
+    end
+end
+
+local function ParseCampTooltipLines(data)
+    if type(data) ~= "table" or IsHidden(data) then
+        return nil
+    end
+    local lines = data.lines
+    if type(lines) ~= "table" or IsHidden(lines) then
+        return nil
+    end
+    local skip = { kings = false, might = false, wisdom = false }
+    local readable = false
+    for i = 1, #lines do
+        local line = lines[i]
+        if type(line) ~= "table" or IsHidden(line) then
+            return nil
+        end
+        for f = 1, 2 do
+            local raw = (f == 1) and line.leftText or line.rightText
+            if IsHidden(raw) then
+                return nil
+            end
+            if type(raw) == "string" and raw ~= "" then
+                local clean = gsub(gsub(gsub(raw, "|c%x%x%x%x%x%x%x%x", ""), "|r", ""), "|H.-|h(.-)|h", "%1")
+                for part in gmatch(clean, "[^\n]+") do
+                    local label = match(part, "^%s*(.-)%s*:")
+                    if label and label ~= "" then
+                        for k = 1, #CAMP_ITEMS do
+                            local item = CAMP_ITEMS[k]
+                            if label == item.name or (item.localized and label == item.localized) then
+                                readable = true
+                                if item.family then
+                                    skip[item.family] = true
+                                end
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if readable then
         return skip
+    end
+    return nil
+end
+
+local function GetUnitCampSkip(unit)
+    if not unit or not BA.DB().campBenefitsAware then
+        return CAMP_EMPTY
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        return CAMP_EMPTY
+    end
+    if campCacheToken ~= campScanToken then
+        for k in pairs(campUnitCache) do
+            campUnitCache[k] = nil
+        end
+        campCacheToken = campScanToken
+    end
+    local cached = campUnitCache[unit]
+    if cached ~= nil then
+        return cached
     end
     if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
-        return skip
+        campUnitCache[unit] = CAMP_EMPTY
+        return CAMP_EMPTY
     end
-    local auraInstanceID
+    local foundIndex, foundInstanceID
     for i = 1, 40 do
-        local aura = SafeCall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+        local aura = SafeCall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
         if not aura then
             break
         end
         if type(aura) == "table" and not IsHidden(aura) then
             local sid = SafeNum(aura.spellId)
             local nm = SafeStr(aura.name)
-            if sid == 1229741 or nm == "Camp Benefits" then
-                auraInstanceID = SafeNum(aura.auraInstanceID)
+            if sid == CAMP_BENEFIT_SPELL or nm == "Camp Benefits" then
+                foundIndex = i
+                foundInstanceID = SafeNum(aura.auraInstanceID)
                 break
             end
         end
     end
-    if not auraInstanceID then
-        return skip
+    if not foundIndex then
+        campUnitCache[unit] = CAMP_EMPTY
+        return CAMP_EMPTY
     end
-    local text = ""
-    if C_TooltipInfo and C_TooltipInfo.GetUnitBuffByAuraInstanceID then
-        local info = SafeCall(C_TooltipInfo.GetUnitBuffByAuraInstanceID, "player", auraInstanceID)
-        if type(info) == "table" and not IsHidden(info) and type(info.lines) == "table" then
-            local parts = {}
-            for i = 1, #info.lines do
-                local line = info.lines[i]
-                local lt = type(line) == "table" and SafeStr(line.leftText)
-                if lt then
-                    parts[#parts + 1] = lt
-                end
-            end
-            text = lower(concat(parts, " "))
-        end
-    elseif _G.CreateFrame then
-        if not campScanTip then
-            campScanTip = CreateFrame("GameTooltip", "XiusBACampScanTip", nil, "GameTooltipTemplate")
-            campScanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
-        end
-        campScanTip:ClearLines()
-        pcall(campScanTip.SetUnitBuffByAuraInstanceID, campScanTip, "player", auraInstanceID)
-        local parts = {}
-        for i = 1, 8 do
-            local fs = _G["XiusBACampScanTipTextLeft" .. i]
-            local lt = fs and SafeStr(SafeCall(fs.GetText, fs))
-            if lt then
-                parts[#parts + 1] = lt
-            end
-        end
-        text = lower(concat(parts, " "))
+    ResolveCampItemNames()
+    local data
+    if C_TooltipInfo and C_TooltipInfo.GetUnitBuff then
+        data = SafeCall(C_TooltipInfo.GetUnitBuff, unit, foundIndex)
+    elseif foundInstanceID and C_TooltipInfo and C_TooltipInfo.GetUnitBuffByAuraInstanceID then
+        data = SafeCall(C_TooltipInfo.GetUnitBuffByAuraInstanceID, unit, foundInstanceID)
     end
-    if find(text, "fish bowl", 1, true) or find(text, "fish rack", 1, true) or find(text, "fish hut", 1, true) then
-        skip.kings = true
-    end
-    if find(text, "lodestone", 1, true) then
-        skip.might = true
-    end
-    if find(text, "mana well", 1, true) then
-        skip.wisdom = true
-    end
+    local parsed = ParseCampTooltipLines(data)
+    local result = parsed or CAMP_EMPTY
+    campUnitCache[unit] = result
+    return result
+end
+
+local function ReadCampBenefitsTooltip()
+    campScanToken = campScanToken + 1
+    local playerSkip = GetUnitCampSkip("player")
+    local skip = State.campSkip
+    skip.kings = playerSkip.kings and true or false
+    skip.might = playerSkip.might and true or false
+    skip.wisdom = playerSkip.wisdom and true or false
     return skip
 end
 
@@ -845,13 +934,104 @@ local function ProcessInspectQueue()
     end
 end
 
+-- Language-independent Forever Camelot skillLineID -> role map
+local CAMELOT_SKILL_LINE_ROLES = {
+    WARRIOR = { [26] = "PHYSICAL", [256] = "PHYSICAL", [257] = "TANK" },
+    PALADIN = { [594] = "CASTER", [267] = "TANK", [184] = "PHYSICAL" },
+    HUNTER  = { [50] = "PHYSICAL", [163] = "PHYSICAL", [51] = "PHYSICAL" },
+    ROGUE   = { [253] = "PHYSICAL", [38] = "PHYSICAL", [39] = "PHYSICAL" },
+    PRIEST  = { [613] = "CASTER", [56] = "CASTER", [78] = "CASTER" },
+    SHAMAN  = { [375] = "CASTER", [373] = "PHYSICAL", [374] = "CASTER" },
+    MAGE    = { [237] = "CASTER", [8] = "CASTER", [6] = "CASTER" },
+    WARLOCK = { [355] = "CASTER", [354] = "CASTER", [593] = "CASTER" },
+    DRUID   = { [574] = "CASTER", [134] = "PHYSICAL", [573] = "CASTER" },
+}
+
+local function ReadCamelotTraits(configID, classToken)
+    local api = _G.C_Traits
+    if not (api and type(configID) == "number" and classToken) then
+        return nil
+    end
+    local classMap = CAMELOT_SKILL_LINE_ROLES[classToken]
+    if not classMap then
+        return nil
+    end
+    local config = SafeCall(api.GetConfigInfo, configID)
+    if type(config) ~= "table" or IsHidden(config) then
+        return nil
+    end
+    local treeIDs = config.treeIDs
+    if type(treeIDs) ~= "table" then
+        return nil
+    end
+    for _, treeID in ipairs(treeIDs) do
+        local groups = SafeCall(api.GetGroupDisplayInfoByTreeID, treeID)
+        if type(groups) == "table" and not IsHidden(groups) and #groups == 3 then
+            local ids = {}
+            local valid = true
+            for i = 1, 3 do
+                local g = groups[i]
+                local gid = type(g) == "table" and SafeNum(g.groupID) or nil
+                local slID = type(g) == "table" and SafeNum(g.skillLineID) or nil
+                if not (gid and slID and classMap[slID]) then
+                    valid = false
+                    break
+                end
+                ids[i] = gid
+            end
+            if valid then
+                local currencies = SafeCall(api.GetGroupCurrencyInfo, configID, ids)
+                if type(currencies) ~= "table" or IsHidden(currencies) then
+                    return nil
+                end
+                local bestIdx, bestGroup, highest, tied = nil, nil, 0, false
+                for i = 1, 3 do
+                    local g = groups[i]
+                    local gid = SafeNum(g.groupID)
+                    local points = 0
+                    for j = 1, #currencies do
+                        local info = currencies[j]
+                        if type(info) == "table" and not IsHidden(info) and SafeNum(info.traitNodeGroupID) == gid then
+                            local cInfo = type(info.currencyInfos) == "table" and info.currencyInfos[1]
+                            local spent = type(cInfo) == "table" and (SafeNum(cInfo.spent) or SafeNum(cInfo.spentInTree)) or nil
+                            if spent == nil or spent < 0 then
+                                return nil
+                            end
+                            points = spent
+                            break
+                        end
+                    end
+                    if points > highest then
+                        bestIdx = i
+                        bestGroup = g
+                        highest = points
+                        tied = false
+                    elseif points == highest then
+                        tied = true
+                    end
+                end
+                if bestGroup and highest > 0 and not tied then
+                    local slID = SafeNum(bestGroup.skillLineID)
+                    local role = slID and classMap[slID] or DEFAULT_CLASS_ROLE[classToken] or "CASTER"
+                    local treeName = SafeStr(bestGroup.displayName) or ("Tree " .. tostring(bestIdx))
+                    return role, bestIdx, treeName
+                end
+                return nil
+            end
+        end
+    end
+    return nil
+end
+
 local function OnInspectReady(inspectGUID)
     inspectGUID = SafeStr(inspectGUID)
     if not inspectGUID or inspectGUID ~= State.inspectingGUID then
         return
     end
     State.inspectingGUID = nil
-    if _G.InspectFrame and _G.InspectFrame:IsShown() then
+    local talentFrame = _G.PlayerSpellsFrame and _G.PlayerSpellsFrame.TalentsFrame
+    if (_G.InspectFrame and _G.InspectFrame:IsShown())
+        or (talentFrame and talentFrame:IsShown() and SafeCall(talentFrame.IsInspecting, talentFrame) == true) then
         return
     end
     local entry
@@ -864,8 +1044,15 @@ local function OnInspectReady(inspectGUID)
     if not entry then
         return
     end
-    local bestTree, bestPts, bestName = nil, -1, nil
-    if _G.GetTalentTabInfo then
+    local role, bestTree, bestName
+    local inspectConfigID = _G.Constants and _G.Constants.TraitConsts and _G.Constants.TraitConsts.INSPECT_TRAIT_CONFIG_ID
+    if _G.C_Traits and type(inspectConfigID) == "number" then
+        local ok, r, idx, nm = pcall(ReadCamelotTraits, inspectConfigID, entry.class)
+        if ok and r then
+            role, bestTree, bestName = r, idx, nm
+        end
+    elseif _G.GetTalentTabInfo then
+        local bestPts = -1
         for tab = 1, 3 do
             local name, _, pts = SafeCall(_G.GetTalentTabInfo, tab, true)
             pts = SafeNum(pts) or 0
@@ -875,14 +1062,16 @@ local function OnInspectReady(inspectGUID)
                 bestName = SafeStr(name)
             end
         end
+        if bestTree and bestPts > 0 then
+            local map = TREE_ROLES[entry.class]
+            role = map and map[bestTree] or DEFAULT_CLASS_ROLE[entry.class] or "CASTER"
+        end
     end
-    if bestTree and bestPts > 0 then
-        local map = TREE_ROLES[entry.class]
-        local role = map and map[bestTree] or DEFAULT_CLASS_ROLE[entry.class] or "CASTER"
+    if role and bestTree then
         State.specs[inspectGUID] = {
             role = role,
             treeIndex = bestTree,
-            treeName = bestName or ("Tree " .. bestTree),
+            treeName = bestName or ("Tree " .. tostring(bestTree)),
             inspectedAt = GetTime and GetTime() or 0,
         }
         entry.role = role
@@ -1071,11 +1260,11 @@ local function ShouldUseSingleForClass(caster, members, desiredKey)
     if not members or #members < (BA.DB().greaterMinTargets or 2) then
         return true
     end
-    local campSkip = State.campSkip
     for i = 1, #members do
         local m = members[i]
         if m.online and not m.dead then
-            local eff, isOverride = EffectiveBlessingForMember(caster, m, campSkip, nil)
+            local memberCampSkip = GetUnitCampSkip(m.unit)
+            local eff, isOverride = EffectiveBlessingForMember(caster, m, memberCampSkip, nil)
             if isOverride and eff ~= desiredKey then
                 return true
             end
@@ -1204,6 +1393,120 @@ local function PickSocialTargetAction(db, myClass)
     return nil
 end
 
+local function PickRefreshFallbackAction(db, myClass, myBuffs, summary)
+    local myName = BA.PlayerName()
+    if myClass == "PALADIN" then
+        local rfKnown = BA.SpellKnown(BA.RIGHTEOUS_FURY_SPELL)
+        local rfRem = myBuffs and myBuffs.bySpell and myBuffs.bySpell[BA.RIGHTEOUS_FURY_SPELL] or nil
+        local palSummary = summary and summary["PALADIN"] or nil
+        local blessRem = State.selfBlessRem
+
+        local rfCand = nil
+        if rfKnown and (db.autoRighteousFury or rfRem) then
+            rfCand = {
+                spellID = BA.RIGHTEOUS_FURY_SPELL,
+                spellName = BA.SpellName(BA.RIGHTEOUS_FURY_SPELL) or "Righteous Fury",
+                unit = "player",
+                label = "Righteous Fury",
+                reason = "Refresh Self",
+                icon = 135962,
+            }
+        end
+
+        local selfBlessCand = nil
+        if palSummary and palSummary.castSpellName and palSummary.castUnit then
+            selfBlessCand = {
+                spellName = palSummary.castSpellName,
+                unit = "player",
+                label = palSummary.label or palSummary.castSpellName,
+                reason = "Refresh Self",
+                icon = palSummary.icon or 135962,
+            }
+        else
+            local assignedSelf = BA.GetClassAssignment(myName, "PALADIN")
+            local bDef = (assignedSelf and assignedSelf ~= "none") and BA.BLESSINGS[assignedSelf] or nil
+            if bDef then
+                local sid = BA.PickRankForLevel(bDef.single, 60)
+                if sid then
+                    selfBlessCand = {
+                        spellID = sid,
+                        spellName = BA.SpellName(sid) or bDef.label,
+                        unit = "player",
+                        label = bDef.short .. " -> " .. myName,
+                        reason = "Refresh Self",
+                        icon = bDef.icon,
+                    }
+                end
+            end
+        end
+
+        if rfCand and selfBlessCand then
+            if rfRem and blessRem then
+                return (rfRem <= blessRem) and rfCand or selfBlessCand
+            end
+            return rfCand
+        elseif rfCand then
+            return rfCand
+        elseif selfBlessCand then
+            return selfBlessCand
+        end
+
+        if summary then
+            local bestRem = nil
+            local bestCand = nil
+            for _, cls in ipairs(BA.CLASS_ORDER) do
+                local s = summary[cls]
+                if s and s.castSpellName and s.castUnit then
+                    local r = s.minRem or 999999
+                    if not bestCand or r < bestRem then
+                        bestRem = r
+                        bestCand = {
+                            spellName = s.castSpellName,
+                            unit = s.castUnit,
+                            label = (s.label or s.castSpellName),
+                            reason = "Refresh",
+                            icon = s.icon or 135962,
+                        }
+                    end
+                end
+            end
+            if bestCand then
+                return bestCand
+            end
+        end
+
+        if State.selfAura and State.selfAura.spellName then
+            return {
+                spellName = State.selfAura.spellName,
+                unit = "player",
+                label = State.selfAura.label or State.selfAura.spellName,
+                reason = "Refresh Aura",
+                icon = State.selfAura.icon or 135893,
+            }
+        end
+    elseif summary then
+        local bestRem = nil
+        local bestCand = nil
+        for _, s in pairs(summary) do
+            if s and s.castSpellName and s.castUnit then
+                local r = s.minRem or 999999
+                if not bestCand or r < bestRem then
+                    bestRem = r
+                    bestCand = {
+                        spellName = s.castSpellName,
+                        unit = s.castUnit,
+                        label = s.fullLabel or s.label or s.castSpellName,
+                        reason = "Refresh",
+                        icon = s.icon or 135932,
+                    }
+                end
+            end
+        end
+        return bestCand
+    end
+    return nil
+end
+
 function BA.Evaluate()
     local db = BA.DB()
     if not db.enabled then
@@ -1273,6 +1576,11 @@ function BA.Evaluate()
                 local state = (aDef and "ok") or "none"
                 local classCastSpell = nil
                 local classCastUnit = nil
+                local bestOkRem = nil
+                local bestOkSpell = nil
+                local bestOkUnit = nil
+                local firstEligibleUnit = nil
+                local firstEligibleLevel = 60
                 local missingList = {}
                 local expiringList = {}
 
@@ -1285,9 +1593,14 @@ function BA.Evaluate()
                     m.singleSpellName = nil
                     if m.online and not m.dead then
                         total = total + 1
+                        if not firstEligibleUnit then
+                            firstEligibleUnit = m.unit
+                            firstEligibleLevel = m.level or 60
+                        end
                         local buffs = (m.unit == "player") and myBuffs or ScanUnitBuffs(m.unit)
+                        local memberCampSkip = GetUnitCampSkip(m.unit)
 
-                        local wantKey = EffectiveBlessingForMember(myName, m, State.campSkip, buffs.blessings)
+                        local wantKey = EffectiveBlessingForMember(myName, m, memberCampSkip, buffs.blessings)
                         local bDef = (wantKey and wantKey ~= "none") and BA.BLESSINGS[wantKey] or nil
                         if wantKey and bDef then
                             local singleSid = BA.PickRankForLevel(bDef.single, m.level)
@@ -1351,12 +1664,28 @@ function BA.Evaluate()
                                     end
                                 else
                                     m.effState = "ok"
-                                    if castName and not classCastSpell then
-                                        classCastSpell = castName
-                                        classCastUnit = m.unit
+                                    if castName and (not bestOkSpell or (active.rem and (not bestOkRem or active.rem < bestOkRem))) then
+                                        bestOkRem = active.rem
+                                        bestOkSpell = castName
+                                        bestOkUnit = m.unit
                                     end
                                 end
                             end
+                        end
+                    end
+                end
+
+                if not classCastSpell then
+                    if bestOkSpell and bestOkUnit then
+                        classCastSpell = bestOkSpell
+                        classCastUnit = bestOkUnit
+                    elseif aDef and firstEligibleUnit then
+                        local useSingle = ShouldUseSingleForClass(myName, members, assigned)
+                        local fallbackSid = (not useSingle and BA.PickGreaterSpell(aDef.greater))
+                            or BA.PickRankForLevel(aDef.single, firstEligibleLevel)
+                        if fallbackSid then
+                            classCastSpell = BA.SpellName(fallbackSid) or aDef.label
+                            classCastUnit = firstEligibleUnit
                         end
                     end
                 end
@@ -1402,6 +1731,9 @@ function BA.Evaluate()
             local expiringList = {}
             local castSpell = nil
             local castUnit = nil
+            local bestOkRem = nil
+            local bestOkSpell = nil
+            local bestOkUnit = nil
             for i = 1, #State.roster do
                 local m = State.roster[i]
                 local eligible = m.online and not m.dead
@@ -1471,9 +1803,21 @@ function BA.Evaluate()
                                     }
                                 end
                             end
+                        else
+                            local sid = (total >= (db.greaterMinTargets or 2) and BA.PickGreaterSpell(def.greater))
+                                or BA.PickRankForLevel(def.single, m.level)
+                            if sid and (not bestOkSpell or foundRem < bestOkRem) then
+                                bestOkRem = foundRem
+                                bestOkSpell = BA.SpellName(sid) or def.label
+                                bestOkUnit = m.unit
+                            end
                         end
                     end
                 end
+            end
+            if not castSpell and bestOkSpell and bestOkUnit then
+                castSpell = bestOkSpell
+                castUnit = bestOkUnit
             end
             sort(missingList, function(a, b) return a.name < b.name end)
             sort(expiringList, function(a, b)
@@ -1505,6 +1849,7 @@ function BA.Evaluate()
         or missingCand
         or expiringCand
         or PickSocialTargetAction(db, myClass)
+    State.smartClickAction = State.nextAction or PickRefreshFallbackAction(db, myClass, myBuffs, summary)
 
     if BA.UI and BA.UI.Refresh then
         BA.UI.Refresh()
@@ -1785,13 +2130,13 @@ local evFrame = CreateFrame("Frame")
 local evalPending = false
 local inspectAcc = 0
 
-local function QueueEvaluate()
+local function QueueEvaluate(fast)
     if evalPending then
         return
     end
     evalPending = true
     if C_Timer and C_Timer.After then
-        C_Timer.After(0.15, function()
+        C_Timer.After(fast and 0.05 or 0.15, function()
             evalPending = false
             BA.Evaluate()
         end)
@@ -1807,6 +2152,7 @@ evFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
 evFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 evFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 evFrame:RegisterEvent("UNIT_AURA")
+evFrame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 evFrame:RegisterEvent("INSPECT_READY")
 evFrame:RegisterEvent("CHAT_MSG_ADDON")
 
@@ -1851,7 +2197,12 @@ evFrame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
     elseif event == "UNIT_AURA" then
         local u = SafeStr(arg1)
         if u and (u == "player" or u == "target" or find(u, "^party") or find(u, "^raid")) then
-            QueueEvaluate()
+            QueueEvaluate(u == "player")
+        end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local u = SafeStr(arg1)
+        if u == "player" then
+            QueueEvaluate(true)
         end
     elseif event == "PLAYER_TARGET_CHANGED" then
         QueueEvaluate()
