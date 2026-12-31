@@ -39,7 +39,8 @@ Farm.orig = {}
 Farm.sortScratch = {}
 Farm.lootIndex = {}
 Farm.bagCounts = {}
-Farm.sellQueue = {}
+Farm.vendorSlots = {}
+Farm.pendingLoot = {}
 Farm.previewSell = {}
 Farm.previewKeep = {}
 Farm.historyScratch = {}
@@ -48,7 +49,6 @@ Farm.lockoutScratch = {}
 
 Farm.session = nil
 Farm.char = nil
-Farm.ticker = nil
 Farm.lastMoney = nil
 Farm.mailAhUntil = 0
 Farm.merchantOpen = false
@@ -292,33 +292,6 @@ function Farm:CurrentZoneName()
     return name or "Unknown"
 end
 
-function Farm:InstanceInfo()
-    local inInstance, instType, name, mapID, difficultyID = false, nil, nil, 0, 0
-    if IsInInstance then
-        local ok, inside, itype = pcall(IsInInstance)
-        if not ok or Fn.ValueHidden(inside) or Fn.ValueHidden(itype) then
-            return nil
-        end
-        inInstance = inside and true or false
-        instType = itype
-    end
-    if GetInstanceInfo then
-        local ok, n, _, diff, _, _, _, _, mid = pcall(GetInstanceInfo)
-        if ok then
-            if not Fn.ValueHidden(n) and type(n) == "string" then
-                name = n
-            end
-            if not Fn.ValueHidden(diff) and type(diff) == "number" then
-                difficultyID = diff
-            end
-            if not Fn.ValueHidden(mid) and type(mid) == "number" then
-                mapID = mid
-            end
-        end
-    end
-    return inInstance, instType, name, mapID, difficultyID
-end
-
 function Farm:IsFarmInstanceType(instType)
     return instType == "party" or instType == "raid" or instType == "scenario"
 end
@@ -523,6 +496,12 @@ end
 function Farm:RemoveLootID(itemID)
     local sess = self.session
     sess.loot[itemID] = nil
+    for key, stack in pairs(self.vendorSlots) do
+        if stack.itemID == itemID then
+            self.vendorSlots[key] = nil
+            self.pendingLoot[stack.link] = nil
+        end
+    end
     local order = sess.lootOrder
     for i = #order, 1, -1 do
         if order[i] == itemID then
@@ -543,6 +522,21 @@ function Farm:AddLoot(itemID, count, link, name, quality)
     local row = self:EnsureLootRow(itemID, link, name, quality)
     row.count = (row.count or 0) + count
     row.lastLootAt = self.Now()
+    if link and self.vendorIndex then
+        if row.count == count then
+            -- The previous Core snapshot includes stacks owned before this drop.
+            local prior = self.vendorIndex[itemID]
+            for i = 1, prior and #prior or 0 do
+                local slot = prior[i]
+                if slot.where == "bag" and slot.link then
+                    self.vendorSlots[slot.bag .. ":" .. slot.slot] = {
+                        itemID = itemID, link = slot.link, count = slot.count, looted = 0,
+                    }
+                end
+            end
+        end
+        self.pendingLoot[link] = (self.pendingLoot[link] or 0) + count
+    end
     if not self.session.zone or self.session.zone == "" then
         self.session.zone = self:CurrentZoneName()
     end
@@ -663,12 +657,71 @@ function Farm:SnapshotBagCounts()
     return counts
 end
 
+-- Match loot messages to growth in the next Core bag snapshot. Never transfer
+-- credit between slots, or infer ownership from saved session totals on reload.
+function Farm:UpdateVendorStacks(reset)
+    local slots, pending = self.vendorSlots, self.pendingLoot
+    if reset then
+        self.Wipe(slots)
+        self.Wipe(pending)
+        self.sellQueue = nil
+    end
+    local inv = self:Inventory()
+    local snap = inv and inv.GetSnapshot and inv:GetSnapshot()
+    self.vendorIndex = snap and snap.index
+    if not self.vendorIndex then
+        self.Wipe(slots)
+        self.Wipe(pending)
+        return
+    end
+    for _, itemID in ipairs(self.session.lootOrder) do
+        local rows = self.vendorIndex[itemID]
+        for i = 1, rows and #rows or 0 do
+            local slot = rows[i]
+            local link = slot.link
+            if slot.where == "bag" and link and slot.count and slot.count > 0 then
+                local key = slot.bag .. ":" .. slot.slot
+                local stack = slots[key]
+                if not stack or stack.link ~= link or stack.itemID ~= slot.itemID then
+                    if stack then
+                        pending[stack.link] = nil
+                    end
+                    stack = { itemID = slot.itemID, link = link, count = 0, looted = 0 }
+                    slots[key] = stack
+                end
+                stack.gain = slot.count - stack.count
+                stack.count = slot.count
+                if stack.gain < 0 then
+                    pending[link] = nil
+                elseif pending[link] then
+                    pending[link] = pending[link] - stack.gain
+                end
+            end
+        end
+    end
+    for key, stack in pairs(slots) do
+        if stack.gain == nil then
+            pending[stack.link] = nil
+            slots[key] = nil
+        end
+    end
+    for _, stack in pairs(slots) do
+        -- Reject ambiguous gains (moves, merges, trades) and charge losses first.
+        if stack.gain < 0 or pending[stack.link] == 0 then
+            stack.looted = math.max(0, stack.looted + stack.gain)
+        end
+        stack.gain = nil
+    end
+    self.Wipe(pending)
+end
+
 function Farm:OnInventoryUpdated()
     local sess = self.session
     if not sess or not self:IsActive() then
         self:SnapshotBagCounts()
         return
     end
+    self:UpdateVendorStacks()
     for i = #sess.lootOrder, 1, -1 do
         local itemID = sess.lootOrder[i]
         local row = sess.loot[itemID]
@@ -718,7 +771,12 @@ function Farm:StartSession(silent)
     self.session = sess
     self:CharDB().session = sess
     self:SnapshotMoney()
+    local inv = self:Inventory()
+    if inv and inv.Refresh and not Fn.InCombatLocked() then
+        inv:Refresh()
+    end
     self:SnapshotBagCounts()
+    self:UpdateVendorStacks(true)
     self:EnsureTicker()
     self:RequestUI()
     if not silent then
@@ -817,6 +875,7 @@ function Farm:ResetSession(silent)
     end
     self.session = self:BlankSession()
     self:CharDB().session = self.session
+    self.sellQueue = nil
     self:StopTickerIfIdle()
     self:RequestUI()
     if not silent then
@@ -827,6 +886,9 @@ end
 function Farm:RestoreSession()
     self:EnsureCharTables()
     local sess = self.session
+    if self:IsActive() then
+        self:UpdateVendorStacks(true)
+    end
     if sess.state == "running" then
         -- Wall-clock elapsed already includes time spent logged out.
         self:SnapshotMoney()
@@ -1053,15 +1115,18 @@ function Farm:TypicalRunText(name)
     return self.FormatMoney(entry.median)
 end
 
-function Farm:OnZoneUpdated()
-    local infoA, instType, name, mapID, difficultyID = self:InstanceInfo()
-    if infoA == nil then
-        return
-    end
-    local inside = infoA and self:IsFarmInstanceType(instType)
-    local key
-    if inside then
-        key = tostring(mapID or 0) .. ":" .. tostring(difficultyID or 0) .. ":" .. tostring(name or "")
+function Farm:OnZoneUpdated(visit)
+    local inside = visit and self:IsFarmInstanceType(visit.kind)
+    local key = inside and visit.key
+    local farm = self:CharDB()
+    local saved = farm.activeVisit
+    if saved and not self.inFarmInstance then
+        self.inFarmInstance = true
+        self.instanceKey = saved.key
+        self.instanceName = saved.name
+        self.instanceEnteredAt = saved.enteredAt
+        self.instanceSafeAtEnter = saved.gold
+        self:EnsureTicker()
     end
 
     if inside and (not self.inFarmInstance or self.instanceKey ~= key) then
@@ -1072,10 +1137,9 @@ function Farm:OnZoneUpdated()
         end
         self.inFarmInstance = true
         self.instanceKey = key
-        self.instanceName = name or self:CurrentZoneName()
-        self.instanceEnteredAt = self.Now()
-        self.instanceSafeAtEnter = self:SessionTotal()
-        self:RecordLockout(key)
+        self.instanceName = visit.name
+        self.instanceEnteredAt = visit.enteredAt
+        self:RecordLockout(visit.lockout)
         local db = self.DB()
         if db and db.farmAutoStartDungeon then
             self:NewSession(true)
@@ -1083,6 +1147,8 @@ function Farm:OnZoneUpdated()
         elseif self:IsRunning() then
             self.session.zone = self.instanceName
         end
+        self.instanceSafeAtEnter = self:SessionTotal()
+        farm.activeVisit = { key = key, name = visit.name, enteredAt = visit.enteredAt, gold = self.instanceSafeAtEnter }
         self:EnsureTicker()
     elseif not inside and self.inFarmInstance then
         if self.instanceName and self.instanceEnteredAt then
@@ -1094,6 +1160,9 @@ function Farm:OnZoneUpdated()
         self.instanceKey = nil
         self.instanceName = nil
         self.instanceEnteredAt = nil
+        farm.activeVisit = nil
+        if self:IsRunning() then self.session.zone = self:CurrentZoneName() end
+        self:StopTickerIfIdle()
     elseif self:IsRunning() then
         self.session.zone = self:CurrentZoneName()
     end
@@ -1122,7 +1191,7 @@ function Farm:WarnInstanceReset()
 end
 
 function Farm:HookResetConfirm()
-    if self.resetHooked or not StaticPopupDialogs then
+    if self.resetHooked or Fn.InCombatLocked() or not StaticPopupDialogs then
         return
     end
     local keys = { "CONFIRM_RESET_INSTANCES", "CONFIRM_RESET_INSTANCE" }
@@ -1151,62 +1220,12 @@ end
 -- Ticker
 ------------------------------------------------------------------------
 
-function Farm:CardVisible()
-    if FBT.db and FBT.db.enabled == false then
-        return false
-    end
-    if ui.card and ui.card.IsShown then
-        local ok, shown = pcall(ui.card.IsShown, ui.card)
-        if ok and shown and not Fn.ValueHidden(shown) then
-            return true
-        end
-    end
-    if ui.panel and ui.panel.IsShown then
-        local ok, shown = pcall(ui.panel.IsShown, ui.panel)
-        if ok and shown and not Fn.ValueHidden(shown) then
-            return true
-        end
-    end
-    return false
-end
-
 function Farm:EnsureTicker()
-    if self.ticker then
-        return
-    end
-    if not self:IsRunning() and not self.inFarmInstance then
-        return
-    end
-    if not self:CardVisible() then
-        return
-    end
-    if not (C_Timer and C_Timer.NewTicker) then
-        return
-    end
-    self.ticker = C_Timer.NewTicker(1.0, function()
-        if (not Farm:IsRunning() and not Farm.inFarmInstance) or not Farm:CardVisible() then
-            Farm:StopTicker()
-            return
-        end
-        Farm:RefreshHUD()
-    end)
-end
-
-function Farm:StopTicker()
-    if self.ticker then
-        self.ticker:Cancel()
-        self.ticker = nil
-    end
+    if Fn.EnsureSessionTicker then Fn.EnsureSessionTicker() end
 end
 
 function Farm:StopTickerIfIdle()
-    if self:IsRunning() or self.inFarmInstance then
-        if self:CardVisible() then
-            self:EnsureTicker()
-            return
-        end
-    end
-    self:StopTicker()
+    self:EnsureTicker()
 end
 
 ------------------------------------------------------------------------
@@ -1840,13 +1859,13 @@ end
 
 function Farm:ItemShouldVendor(itemID, link, quality)
     local db = self.DB()
-    if db and db.farmVendorGreys and quality == 0 then
-        return true
-    end
     local sess = self.session
     local row = sess and sess.loot and sess.loot[itemID]
     if not row or (row.count or 0) <= 0 then
         return false
+    end
+    if db and db.farmVendorGreys and quality == 0 then
+        return true
     end
     local vendor = self:VendorUnit(itemID, link)
     local unit = self:UnitValue(itemID, link)
@@ -1854,6 +1873,14 @@ function Farm:ItemShouldVendor(itemID, link, quality)
         return false
     end
     return true
+end
+
+function Farm:VendorStack(slot)
+    local stack = self.vendorSlots[slot.bag .. ":" .. slot.slot]
+    if stack and stack.itemID == slot.itemID and stack.link == slot.link
+        and stack.count == slot.count and stack.looted == slot.count and slot.count > 0 then
+        return stack
+    end
 end
 
 function Farm:BuildVendorPreview()
@@ -1878,18 +1905,13 @@ function Farm:BuildVendorPreview()
         local slot = bags[i]
         if slot and slot.itemID and not slot.locked then
             local itemID = slot.itemID
-            local quality = slot.quality
             local sessionLeft = remaining[itemID] or 0
-            local isGrey = quality == 0
-            local wantGrey = self.DB() and self.DB().farmVendorGreys and isGrey
-            if sessionLeft > 0 or wantGrey then
-                local vendorOK = self:ItemShouldVendor(itemID, slot.link, quality) or wantGrey
-                if vendorOK then
+            if sessionLeft > 0 then
+                if not slot.noValue and self:VendorStack(slot) and slot.count <= sessionLeft
+                    and self:ItemShouldVendor(itemID, slot.link, slot.quality) then
                     sell[#sell + 1] = slot
-                    if sessionLeft > 0 then
-                        remaining[itemID] = math.max(0, sessionLeft - (slot.count or 1))
-                    end
-                elseif sessionLeft > 0 then
+                    remaining[itemID] = sessionLeft - slot.count
+                else
                     keep[#keep + 1] = slot
                 end
             end
@@ -1927,31 +1949,57 @@ function Farm:SellSessionLoot()
         self.Print("Open a merchant to sell session loot.")
         return
     end
-    local sell = self:BuildVendorPreview()
-    local queue = self.Wipe(self.sellQueue)
-    for i = 1, #sell do
-        queue[#queue + 1] = sell[i]
+    if self.sellQueue or Fn.InCombatLocked() then
+        return
     end
-    self:SellNextBatch()
+    local sell = self:BuildVendorPreview()
+    local queue = {}
+    for i = 1, #sell do
+        local s = sell[i]
+        queue[i] = { bag = s.bag, slot = s.slot, itemID = s.itemID, link = s.link, count = s.count }
+    end
+    self.sellQueue = queue
+    self:SellNextBatch(queue)
 end
 
-function Farm:SellNextBatch()
-    if not self.merchantOpen then
+function Farm:VendorSlotMatches(slot)
+    if not (C_Container and C_Container.GetContainerItemInfo and C_Container.UseContainerItem) then
+        return false
+    end
+    local ok, live = pcall(C_Container.GetContainerItemInfo, slot.bag, slot.slot)
+    if not ok or Fn.ValueHidden(live) or type(live) ~= "table"
+        or Fn.ValueHidden(live.isLocked) or live.isLocked or Fn.ValueHidden(live.hasNoValue) or live.hasNoValue
+        or Fn.ValueHidden(live.itemID) or Fn.ValueHidden(live.hyperlink) or Fn.ValueHidden(live.stackCount) then
+        return false
+    end
+    return live.itemID == slot.itemID and live.hyperlink == slot.link and live.stackCount == slot.count
+end
+
+function Farm:SellNextBatch(queue)
+    if not queue or queue ~= self.sellQueue then
+        return
+    end
+    if not self.merchantOpen or not self:IsActive() or Fn.InCombatLocked() then
+        self.sellQueue = nil
         return
     end
     local sold = 0
-    while sold < self.SELL_BATCH and #self.sellQueue > 0 do
-        local slot = table.remove(self.sellQueue, 1)
-        if slot and slot.bag and slot.slot and C_Container and C_Container.UseContainerItem then
+    while sold < self.SELL_BATCH and #queue > 0 do
+        local slot = table.remove(queue, 1)
+        local stack = self:VendorStack(slot)
+        if stack and self:VendorSlotMatches(slot) then
+            -- Spend once, before the debounced inventory update or another click.
+            stack.looted = 0
             pcall(C_Container.UseContainerItem, slot.bag, slot.slot)
             sold = sold + 1
         end
     end
-    if #self.sellQueue > 0 and C_Timer and C_Timer.After then
+    if #queue > 0 and C_Timer and C_Timer.After then
         C_Timer.After(0.25, function()
-            Farm:SellNextBatch()
+            Farm:SellNextBatch(queue)
         end)
     else
+        self.sellQueue = nil
         self:RequestUI()
     end
 end
@@ -2132,12 +2180,6 @@ function Farm:InstallHooks()
         end
     end
 
-    orig.OnZoneUpdated = Fn.OnZoneUpdated
-    Fn.OnZoneUpdated = function(...)
-        orig.OnZoneUpdated(...)
-        Farm:OnZoneUpdated()
-    end
-
     orig.IsHoverOverUI = FBT.IsHoverOverUI
     FBT.IsHoverOverUI = function(selfFBT)
         if Farm:IsMenuOpen() then
@@ -2174,11 +2216,11 @@ function Farm:OnEvent(event, ...)
         self:SyncVendorButton()
     elseif event == "MERCHANT_CLOSED" then
         self.merchantOpen = false
+        self.sellQueue = nil
         self:SyncVendorButton()
         self:SnapshotMoney()
     elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" or event == "UPDATE_INSTANCE_INFO" then
         self:WatchDismissPanels()
-        self:OnZoneUpdated()
         self:HookResetConfirm()
     elseif event == "ADDON_LOADED" then
         self:WatchDismissPanels()
@@ -2218,6 +2260,8 @@ function Farm:SyncListening()
         Fn.SafeRegisterEvent(f, "ADDON_LOADED")
         return
     end
+    self.sellQueue = nil
+    self.merchantOpen = false
     f:UnregisterAllEvents()
     f:RegisterEvent("PLAYER_LOGOUT")
 end
@@ -2262,13 +2306,11 @@ function Farm:Initialize()
 
     local core = self.Core()
     if core and core.RegisterCallback then
-        core:RegisterCallback("XIUS_ZONE_UPDATED", Farm, Farm.OnZoneUpdated)
         core:RegisterCallback("XIUS_INVENTORY_UPDATED", Farm, Farm.OnInventoryUpdated)
         if core.UseService then
             core:UseService("InventoryCache")
         end
     end
-    self:OnZoneUpdated()
     self:RequestUI()
 end
 

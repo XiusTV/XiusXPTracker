@@ -92,9 +92,14 @@ BA.BLESSING_ORDER = { "none", "kings", "might", "wisdom", "sanctuary" }
 BA.PP_BLESSING_BY_IDX = { [0] = "none", [1] = "wisdom", [2] = "might", [5] = "kings", [6] = "sanctuary" }
 
 BA.ALL_BLESSING_FAMILY = {}
+BA.BLESSING_FAMILY_BY_NAME = {}
 for bKey, bDef in pairs(BA.BLESSINGS) do
     for spellID in pairs(bDef.auras) do
         BA.ALL_BLESSING_FAMILY[spellID] = bKey
+    end
+    if bDef.label then
+        BA.BLESSING_FAMILY_BY_NAME[bDef.label] = bKey
+        BA.BLESSING_FAMILY_BY_NAME["Greater " .. bDef.label] = bKey
     end
 end
 
@@ -729,32 +734,67 @@ end
 -- Unit Aura Scanning (Other-Paladin & Duration Aware)
 ---------------------------------------------------------------------------
 
+local evaluated, evaluation = {}, 0
 local function ScanUnitBuffs(unit)
-    local result = {
-        bySpell = {},
-        blessings = {}, -- [familyKey] = { rem, sourceUnit, isMine }
-    }
-    if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
+    local result = evaluated[unit]
+    if result and result.evaluation == evaluation then return result end
+    local snap = State.auraCache and State.auraCache:GetUnitSnapshot(unit)
+    local list = (snap and type(snap.auras) == "table" and #snap.auras > 0) and snap.auras or nil
+    if not result then
+        result = { bySpell = {}, byName = {}, blessings = {}, pool = {}, restricted = false }
+        evaluated[unit] = result
+    end
+    result.evaluation = evaluation
+    result.restricted = false
+    for id in pairs(result.bySpell) do result.bySpell[id] = nil end
+    for nm in pairs(result.byName) do result.byName[nm] = nil end
+    for key in pairs(result.blessings) do result.blessings[key] = nil end
+
+    if C_Secrets and type(C_Secrets.ShouldAurasBeSecret) == "function" then
+        local okS, sec = pcall(C_Secrets.ShouldAurasBeSecret)
+        if okS and sec == true then
+            result.restricted = true
+        end
+    end
+
+    if not list and not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
         return result
     end
     local now = GetTime and GetTime() or 0
-    for i = 1, 40 do
-        local aura = SafeCall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
-        if not aura then
+    local limit = list and #list or 40
+    for i = 1, limit do
+        local aura = list and list[i] or SafeCall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+        if aura == nil then
             break
         end
-        if type(aura) == "table" and not IsHidden(aura) then
-            local sid = SafeNum(aura.spellId)
+        if IsHidden(aura) then
+            result.restricted = true
+        elseif type(aura) == "table" then
+            local rawSid = aura.spellId
+            local rawName = aura.name
+            if IsHidden(rawSid) or IsHidden(rawName) then
+                result.restricted = true
+            end
+            local sid = SafeNum(rawSid)
+            local aName = SafeStr(rawName)
             local exp = SafeNum(aura.expirationTime) or 0
             local rem = (exp > 0) and max(0, exp - now) or 3600
             local src = SafeStr(aura.sourceUnit)
             local isMine = (src == "player")
             if sid then
                 result.bySpell[sid] = rem
-                local fam = BA.ALL_BLESSING_FAMILY[sid]
-                if fam then
-                    result.blessings[fam] = { rem = rem, sourceUnit = src, isMine = isMine, spellID = sid }
+            end
+            if aName then
+                local prevRem = result.byName[aName]
+                if not prevRem or rem > prevRem then
+                    result.byName[aName] = rem
                 end
+            end
+            local fam = (sid and BA.ALL_BLESSING_FAMILY[sid]) or (aName and BA.BLESSING_FAMILY_BY_NAME[aName]) or nil
+            if fam then
+                local entry = result.pool[fam] or {}
+                entry.rem, entry.sourceUnit, entry.isMine, entry.spellID = rem, src, isMine, sid
+                result.pool[fam], result.blessings[fam] = entry, entry
             end
         end
     end
@@ -1507,9 +1547,42 @@ local function PickRefreshFallbackAction(db, myClass, myBuffs, summary)
     return nil
 end
 
+local evaluationRows = {}
+local function EvalLists(key)
+    local row = evaluationRows[key]
+    if not row then
+        row = { missing = {}, expiring = {}, missingPool = {}, expiringPool = {} }
+        evaluationRows[key] = row
+    end
+    for i = #row.missing, 1, -1 do row.missing[i] = nil end
+    for i = #row.expiring, 1, -1 do row.expiring[i] = nil end
+    return row
+end
+
+local function AddBuffResult(list, pool, member, remaining)
+    local index = #list + 1
+    local row = pool[index] or {}
+    row.name, row.class, row.rem = member.name, member.class, remaining
+    list[index], pool[index] = row, row
+end
+
+local candidates = { target = {}, missing = {}, expiring = {} }
+local function SetCandidate(role, id, name, member, short, icon, reason)
+    local row = candidates[role]
+    if not row then return end
+    row.spellID, row.spellName, row.unit = id, name, member.unit
+    row.label, row.icon, row.reason = short .. " -> " .. member.name, icon, reason
+    return row
+end
+
 function BA.Evaluate()
     local db = BA.DB()
+    evaluation = evaluation + 1
     if not db.enabled then
+        if State.auraCache then
+            State.auraCache:DisableGroupAuras(BA)
+            State.auraCache = nil
+        end
         State.nextAction = nil
         if BA.UI and BA.UI.Refresh then
             BA.UI.Refresh()
@@ -1517,12 +1590,21 @@ function BA.Evaluate()
         return
     end
 
+    if not State.auraCache then
+        local core = _G.XiusCore
+        local ac = core and core.UseService and core:UseService("AuraCache")
+        if ac and ac.GetUnitSnapshot then
+            State.auraCache = ac
+            ac:EnableGroupAuras(BA)
+        end
+    end
     ReadCampBenefitsTooltip()
     local myName = BA.PlayerName()
     local myClass = BA.PlayerClass()
     local threshold = max(5, min(300, tonumber(db.refreshThreshold) or 60))
 
-    local summary = {}
+    local summary = State.summary
+    for key in pairs(summary) do summary[key] = nil end
     local missingCand = nil
     local expiringCand = nil
     local targetCand = nil
@@ -1571,6 +1653,7 @@ function BA.Evaluate()
             local aDef = (assigned and assigned ~= "none") and BA.BLESSINGS[assigned] or nil
             if members and #members > 0 then
                 local missingCount = 0
+                local unknownCount = 0
                 local total = 0
                 local minRem = nil
                 local state = (aDef and "ok") or "none"
@@ -1581,8 +1664,8 @@ function BA.Evaluate()
                 local bestOkUnit = nil
                 local firstEligibleUnit = nil
                 local firstEligibleLevel = 60
-                local missingList = {}
-                local expiringList = {}
+                local lists = EvalLists(cls)
+                local missingList, expiringList = lists.missing, lists.expiring
 
                 for i = 1, #members do
                     local m = members[i]
@@ -1614,27 +1697,31 @@ function BA.Evaluate()
                             local castName = castSid and (BA.SpellName(castSid) or bDef.label) or nil
 
                             if not active then
-                                missingCount = missingCount + 1
-                                missingList[#missingList + 1] = { name = m.name, class = m.class }
-                                state = "missing"
-                                m.effState = "missing"
-                                if castName and not classCastSpell then
-                                    classCastSpell = castName
-                                    classCastUnit = m.unit
-                                end
-                                if castSid then
-                                    local cand = {
-                                        spellID = castSid,
-                                        spellName = castName,
-                                        unit = m.unit,
-                                        label = bDef.short .. " -> " .. m.name,
-                                        reason = "Missing",
-                                        icon = bDef.icon,
-                                    }
-                                    if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
-                                        targetCand = cand
-                                    elseif not missingCand then
-                                        missingCand = cand
+                                if buffs.restricted then
+                                    unknownCount = unknownCount + 1
+                                    m.effState = "unknown"
+                                    if state == "ok" then
+                                        state = "unknown"
+                                    end
+                                    if castName and not bestOkSpell then
+                                        bestOkSpell = castName
+                                        bestOkUnit = m.unit
+                                    end
+                                else
+                                    missingCount = missingCount + 1
+                                    AddBuffResult(missingList, lists.missingPool, m)
+                                    state = "missing"
+                                    m.effState = "missing"
+                                    if castName and not classCastSpell then
+                                        classCastSpell = castName
+                                        classCastUnit = m.unit
+                                    end
+                                    if castSid then
+                                        if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
+                                            targetCand = SetCandidate("target", castSid, castName, m, bDef.short, bDef.icon, "Missing")
+                                        elseif not missingCand then
+                                            missingCand = SetCandidate("missing", castSid, castName, m, bDef.short, bDef.icon, "Missing")
+                                        end
                                     end
                                 end
                             else
@@ -1643,7 +1730,7 @@ function BA.Evaluate()
                                     minRem = active.rem
                                 end
                                 if active.rem < threshold then
-                                    expiringList[#expiringList + 1] = { name = m.name, class = m.class, rem = active.rem }
+                                    AddBuffResult(expiringList, lists.expiringPool, m, active.rem)
                                     m.effState = "expiring"
                                     if state ~= "missing" then
                                         state = "expiring"
@@ -1653,14 +1740,7 @@ function BA.Evaluate()
                                         classCastUnit = m.unit
                                     end
                                     if castSid and not expiringCand then
-                                        expiringCand = {
-                                            spellID = castSid,
-                                            spellName = castName,
-                                            unit = m.unit,
-                                            label = bDef.short .. " -> " .. m.name,
-                                            reason = "Expiring",
-                                            icon = bDef.icon,
-                                        }
+                                        expiringCand = SetCandidate("expiring", castSid, castName, m, bDef.short, bDef.icon, "Expiring")
                                     end
                                 else
                                     m.effState = "ok"
@@ -1701,6 +1781,7 @@ function BA.Evaluate()
                     label = aDef and aDef.label or nil,
                     icon = aDef and aDef.icon or nil,
                     missing = missingCount,
+                    unknown = unknownCount,
                     total = total,
                     minRem = minRem,
                     state = state,
@@ -1724,11 +1805,12 @@ function BA.Evaluate()
         local cdb = BA.CharDB()
         for buffKey, def in pairs(BA.CLASS_BUFFS[myClass]) do
             local missingCount = 0
+            local unknownCount = 0
             local total = 0
             local minRem = nil
             local state = "ok"
-            local missingList = {}
-            local expiringList = {}
+            local lists = EvalLists(buffKey)
+            local missingList, expiringList = lists.missing, lists.expiring
             local castSpell = nil
             local castUnit = nil
             local bestOkRem = nil
@@ -1750,30 +1832,37 @@ function BA.Evaluate()
                             foundRem = r
                         end
                     end
+                    if not foundRem and def.label and buffs.byName then
+                        foundRem = buffs.byName[def.label]
+                    end
                     if not foundRem then
-                        missingCount = missingCount + 1
-                        missingList[#missingList + 1] = { name = m.name, class = m.class }
-                        state = "missing"
-                        local sid = (missingCount >= (db.greaterMinTargets or 2) and BA.PickGreaterSpell(def.greater))
-                            or BA.PickRankForLevel(def.single, m.level)
-                        if sid then
-                            local sname = BA.SpellName(sid) or def.label
-                            if not castSpell then
-                                castSpell = sname
-                                castUnit = m.unit
+                        if buffs.restricted then
+                            unknownCount = unknownCount + 1
+                            if state == "ok" then
+                                state = "unknown"
                             end
-                            local cand = {
-                                spellID = sid,
-                                spellName = sname,
-                                unit = m.unit,
-                                label = def.short .. " -> " .. m.name,
-                                reason = "Missing",
-                                icon = def.icon,
-                            }
-                            if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
-                                targetCand = cand
-                            elseif not missingCand then
-                                missingCand = cand
+                            local sid = BA.PickRankForLevel(def.single, m.level)
+                            if sid and not bestOkSpell then
+                                bestOkSpell = BA.SpellName(sid) or def.label
+                                bestOkUnit = m.unit
+                            end
+                        else
+                            missingCount = missingCount + 1
+                            AddBuffResult(missingList, lists.missingPool, m)
+                            state = "missing"
+                            local sid = (missingCount >= (db.greaterMinTargets or 2) and BA.PickGreaterSpell(def.greater))
+                                or BA.PickRankForLevel(def.single, m.level)
+                            if sid then
+                                local sname = BA.SpellName(sid) or def.label
+                                if not castSpell then
+                                    castSpell = sname
+                                    castUnit = m.unit
+                                end
+                                if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
+                                    targetCand = SetCandidate("target", sid, sname, m, def.short, def.icon, "Missing")
+                                elseif not missingCand then
+                                    missingCand = SetCandidate("missing", sid, sname, m, def.short, def.icon, "Missing")
+                                end
                             end
                         end
                     else
@@ -1781,7 +1870,7 @@ function BA.Evaluate()
                             minRem = foundRem
                         end
                         if foundRem < threshold then
-                            expiringList[#expiringList + 1] = { name = m.name, class = m.class, rem = foundRem }
+                            AddBuffResult(expiringList, lists.expiringPool, m, foundRem)
                             if state ~= "missing" then
                                 state = "expiring"
                             end
@@ -1793,14 +1882,7 @@ function BA.Evaluate()
                                     castUnit = m.unit
                                 end
                                 if not expiringCand then
-                                    expiringCand = {
-                                        spellID = sid,
-                                        spellName = sname,
-                                        unit = m.unit,
-                                        label = def.short .. " -> " .. m.name,
-                                        reason = "Expiring",
-                                        icon = def.icon,
-                                    }
+                                    expiringCand = SetCandidate("expiring", sid, sname, m, def.short, def.icon, "Expiring")
                                 end
                             end
                         else
@@ -1827,6 +1909,7 @@ function BA.Evaluate()
             summary[buffKey] = {
                 assigned = buffKey,
                 missing = missingCount,
+                unknown = unknownCount,
                 total = total,
                 minRem = minRem,
                 state = state,
@@ -2148,6 +2231,8 @@ end
 
 evFrame:RegisterEvent("ADDON_LOADED")
 evFrame:RegisterEvent("PLAYER_LOGIN")
+evFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+evFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 evFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
 evFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 evFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -2174,6 +2259,15 @@ evFrame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
         BA.Evaluate()
         BA.RequestSync()
         self:UnregisterEvent("PLAYER_LOGIN")
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        BA.RefreshRoster()
+        QueueEvaluate(true)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(1.0, function()
+                BA.RefreshRoster()
+                BA.Evaluate()
+            end)
+        end
     elseif event == "GROUP_ROSTER_UPDATE" then
         BA.RefreshRoster()
         QueueEvaluate()

@@ -43,7 +43,6 @@ local function EnsureFrame()
     end
     frame = CreateFrame("Frame", "XiusTrackerWorldRefresh", UIParent)
     frame:SetSize(220, 28)
-    frame:SetPoint("TOP", UIParent, "TOP", 0, -180)
     frame:SetFrameStrata("HIGH")
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
@@ -63,8 +62,10 @@ local function EnsureFrame()
     local text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     text:SetPoint("TOP", frame, "TOP", 0, -3)
     frame.text = text
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    local mover = _G.XiusCore.Mover
+    mover:BindHUD("TrackerWorldRefresh", frame, {
+        label = "World Refresh", defaultPoint = "TOP", defaultX = 0, defaultY = -180,
+    })
     frame:Hide()
     return frame
 end

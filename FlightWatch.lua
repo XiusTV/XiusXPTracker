@@ -22,7 +22,7 @@ local startedAt
 local duration
 local flashed = false
 
-local function MapsOwnsFlight()
+function FBT.MapsOwnsFlight()
     if C_AddOns and C_AddOns.IsAddOnLoaded then
         local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusMaps")
         if ok and loaded then
@@ -38,7 +38,7 @@ end
 
 local function Enabled()
     local db = DB()
-    return db and db.flightTimer ~= false and not MapsOwnsFlight()
+    return db and db.flightTimer ~= false and not FBT.MapsOwnsFlight()
 end
 
 local function OnTaxi()
@@ -46,7 +46,7 @@ local function OnTaxi()
         return false
     end
     local ok, on = pcall(UnitOnTaxi, "player")
-    return ok and on and true or false
+    return ok and not FBT.Fn.ValueHidden(on) and on == true
 end
 
 local function FormatLeft(seconds)
@@ -76,7 +76,6 @@ local function EnsureHud()
     end
     hud = CreateFrame("Frame", "XiusTrackerFlightTimer", UIParent)
     hud:SetSize(280, 48)
-    hud:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 180)
     hud:SetFrameStrata("HIGH")
     hud:SetClampedToScreen(true)
     hud:SetMovable(true)
@@ -91,8 +90,10 @@ local function EnsureHud()
     hud.time:SetPoint("TOPRIGHT", hud, "TOPRIGHT", -8, -6)
     hud.stops = hud:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     hud.stops:SetPoint("BOTTOMLEFT", hud, "BOTTOMLEFT", 8, 6)
-    hud:SetScript("OnDragStart", hud.StartMoving)
-    hud:SetScript("OnDragStop", hud.StopMovingOrSizing)
+    local mover = _G.XiusCore.Mover
+    mover:BindHUD("TrackerFlight", hud, {
+        label = "Tracker Flight Timer", defaultPoint = "BOTTOM", defaultX = 0, defaultY = 180,
+    })
     hud:Hide()
 
     button = CreateFrame("Button", "XiusTrackerLandNext", UIParent, "UIPanelButtonTemplate")
@@ -155,7 +156,14 @@ local function StartWatch()
         driver = CreateFrame("Frame")
         driver:Hide()
     end
-    driver:SetScript("OnUpdate", Tick)
+    local accumulated = 0
+    driver:SetScript("OnUpdate", function(self, elapsed)
+        if not self:IsVisible() then return end
+        accumulated = accumulated + elapsed
+        if accumulated < 0.25 then return end
+        accumulated = accumulated % 0.25
+        Tick()
+    end)
     driver:Show()
     Tick()
 end

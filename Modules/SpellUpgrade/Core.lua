@@ -1230,7 +1230,81 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         NS.SyncEvents()
         NS.highestDirty = true
         NS.barsDirty = true
-        NS.QueueScan(0.4, true)
+        -- Two-stage login check for WoW Forever 1.60.1: wait 8s for initial
+        -- bar/spell rank hydration, then confirm 12s later before flagging
+        -- any low-rank spells (eliminates login Rank-1 false positives).
+        local function RunLoginScan()
+            if NS.db and NS.db.enabled == false then
+                return
+            end
+            if InFight() then
+                DeferCombat("xsu-login-scan", RunLoginScan)
+                return
+            end
+            local firstRows = NS.ScanBars(true, true)
+            if not firstRows or #firstRows == 0 then
+            if NS.RefreshWindow then NS.RefreshWindow() end
+            if NS.OnScanComplete then NS.OnScanComplete(firstRows or NS.rows) end
+                return
+            end
+            local firstPairs = {}
+            for i = 1, #firstRows do
+                local r = firstRows[i]
+                if r and r.currentID and r.maxID then
+                    firstPairs[tostring(r.currentID) .. ">" .. tostring(r.maxID)] = true
+                end
+            end
+            local function ConfirmLoginScan()
+                if NS.db and NS.db.enabled == false then
+                    return
+                end
+                if InFight() then
+                    DeferCombat("xsu-login-confirm", ConfirmLoginScan)
+                    return
+                end
+                NS.highestDirty = true
+                NS.barsDirty = true
+                local confirmed = NS.ScanBars(true, true)
+                if confirmed and #confirmed > 0 then
+                    local keep = 0
+                    for i = 1, #confirmed do
+                        local r = confirmed[i]
+                        local k = r and r.currentID and r.maxID and (tostring(r.currentID) .. ">" .. tostring(r.maxID)) or nil
+                        if k and firstPairs[k] then
+                            keep = keep + 1
+                            if keep ~= i then
+                                confirmed[keep] = r
+                                confirmed[i] = nil
+                            end
+                        else
+                            confirmed[i] = nil
+                        end
+                    end
+                    for i = keep + 1, #confirmed do
+                        confirmed[i] = nil
+                    end
+                end
+                if NS.RefreshOverlays then
+                    NS.RefreshOverlays()
+                end
+                if NS.RefreshWindow then
+                    NS.RefreshWindow()
+                end
+                if NS.OnScanComplete then
+                    NS.OnScanComplete(NS.rows)
+                end
+            end
+            if C_Timer and C_Timer.After then
+                C_Timer.After(12, ConfirmLoginScan)
+            else
+                ConfirmLoginScan()
+            end
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(8, RunLoginScan)
+        else
+            NS.QueueScan(0.4, true)
+        end
         self:UnregisterEvent("PLAYER_LOGIN")
         return
     end

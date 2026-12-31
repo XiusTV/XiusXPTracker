@@ -97,7 +97,83 @@ do
         for i = 73, 120 do
             label[i] = "Action slot " .. i
         end
+        for i = 181, 240 do
+            label[i] = "Gamepad slot " .. i
+        end
     end
+end
+
+S.STANDARD_RANGES = { 1, 120, 145, 180 }
+S.GAMEPAD_RANGES = { 1, 240 }
+S.SPELL_TOOLTIP_TYPE = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Spell
+
+local function ActiveSlotRanges()
+    local getCVar = _G.GetCVar
+    if type(getCVar) == "function" then
+        local ok, val = pcall(getCVar, "GamePadEnable")
+        if ok and PlainString(val) == "1" then
+            return S.GAMEPAD_RANGES
+        end
+    end
+    return S.STANDARD_RANGES
+end
+
+-- Resolve the true spell rank cast by an action slot on WoW Forever 1.60.1
+-- (GetActionInfo can report Rank 1 while C_TooltipInfo.GetAction reports the
+-- actual placed rank). Guarded against secret values.
+local function ResolveSlotSpellID(slot, rawSpellID)
+    local tooltip
+    if C_TooltipInfo and C_TooltipInfo.GetAction then
+        local ok, tip = pcall(C_TooltipInfo.GetAction, slot)
+        if ok and IsSecret(tip) then
+            return rawSpellID, nil, true
+        end
+        if ok and type(tip) == "table" and not IsSecret(tip) then
+            ---@type any
+            local tipData = tip
+            tooltip = tipData
+            local tid = PlainNumber(tipData.id)
+            local ttype = PlainNumber(tipData.type)
+            if tid and tid > 0 and (S.SPELL_TOOLTIP_TYPE == nil or ttype == S.SPELL_TOOLTIP_TYPE) then
+                return tid, tipData
+            end
+        end
+    end
+    local overrideID
+    if C_Spell and C_Spell.GetOverrideSpell then
+        local ok, v = pcall(C_Spell.GetOverrideSpell, rawSpellID)
+        overrideID = ok and PlainNumber(v) or nil
+    end
+    if not overrideID and _G.FindSpellOverrideByID then
+        local ok, v = pcall(_G.FindSpellOverrideByID, rawSpellID)
+        overrideID = ok and PlainNumber(v) or nil
+    end
+    if overrideID and overrideID > 0 then
+        return overrideID, tooltip
+    end
+    return rawSpellID, tooltip
+end
+
+-- The first tooltip line carries the rank at the right, even when its spell ID
+-- is the base ID. Only interpret text matching the spellbook's rank label.
+local function TooltipRank(tip, bestRank)
+    if not tip then return nil, false end
+    local lines = tip.lines
+    if IsSecret(lines) then return nil, true end
+    if type(lines) ~= "table" then return nil, false end
+    local line = lines[1]
+    if IsSecret(line) then return nil, true end
+    if type(line) ~= "table" then return nil, false end
+    local text = line.rightText
+    if IsSecret(text) then return nil, true end
+    text = PlainString(text)
+    bestRank = PlainString(bestRank)
+    if not text or text == "" or not bestRank then return nil, false end
+    local number = tonumber(match(text, "(%d+)"))
+    if number and text:gsub("%d+", "") == bestRank:gsub("%d+", "") then
+        return number, false, text
+    end
+    return nil, false
 end
 
 S.BAR_GROUPS = S.BAR_GROUPS or {
@@ -198,12 +274,10 @@ function NS.SpellInfo(spellID)
     local name, icon, rank
     if NS.spellCache and NS.spellCache.GetSpell then
         local coreRow = NS.spellCache:GetSpell(spellID)
-        if type(coreRow) == "table" then
+        if not IsSecret(coreRow) and type(coreRow) == "table" then
             name = PlainString(coreRow.name)
             icon = TextureOk(coreRow.iconID)
-            if type(coreRow.subName) == "string" and coreRow.subName ~= "" then
-                rank = PlainString(coreRow.subName)
-            end
+            rank = PlainString(coreRow.subName)
         end
     end
     if not name and C_Spell and C_Spell.GetSpellInfo then
@@ -467,15 +541,8 @@ local function ReleaseCandidate(candidate)
 end
 
 local function IsGenuineUpgrade(actionID, currentRankNum, best)
-    if not best or not best.spellID or actionID == best.spellID or actionID == best.actionID then
+    if not best or not best.spellID then
         return false
-    end
-    -- Forever can confirm the bar spell is already the player's top learned rank.
-    if C_ActionBar and C_ActionBar.IsHighestSpellRank then
-        local okHighest, isHighest = pcall(C_ActionBar.IsHighestSpellRank, actionID)
-        if okHighest and not IsSecret(isHighest) and isHighest then
-            return false
-        end
     end
     local bestRankNum = best.rankNum or RankNumber(best.rank)
     if currentRankNum and bestRankNum then
@@ -483,12 +550,7 @@ local function IsGenuineUpgrade(actionID, currentRankNum, best)
     end
     local curLevel = NS.LearnedLevel(actionID)
     local bestLevel = best.level
-    if bestRankNum and not currentRankNum then
-        if bestRankNum > 1 then
-            return true
-        end
-        return (bestLevel and curLevel and bestLevel > curLevel) and true or false
-    end
+    if not currentRankNum then return false end
     if currentRankNum and not bestRankNum then
         return false
     end
@@ -884,40 +946,50 @@ function NS.ScanBars(preserveSelection, suppressRefresh)
         picked[slot] = nil
     end
 
-    for slot = 1, 180 do
-        local ok, rawType, rawID = pcall(GetActionInfo, slot)
-        local actionType = ok and PlainString(rawType) or nil
-        local actionID = ok and PlainNumber(rawID) or nil
-        if actionType == "spell" and actionID then
-            local name, _, rank, currentRankNum = NS.SpellInfo(actionID)
-            local best = name and highest[name] or nil
-            if best and IsGenuineUpgrade(actionID, currentRankNum, best)
-                and not (NS.IsProtected and NS.IsProtected(actionID)) and not NS.IsProfession(name) then
-                local maxRank = best.rank
-                if not maxRank or maxRank == "" then
-                    local _, _, fetchedRank = NS.SpellInfo(best.spellID)
-                    maxRank = fetchedRank or ""
+    local ranges = ActiveSlotRanges()
+    for r = 1, #ranges, 2 do
+        local startSlot, endSlot = ranges[r], ranges[r + 1]
+        for slot = startSlot, endSlot do
+            local ok, rawType, rawID = pcall(GetActionInfo, slot)
+            local actionType = ok and PlainString(rawType) or nil
+            local actionID = ok and PlainNumber(rawID) or nil
+            if actionType == "spell" and actionID then
+                local tip, secretTip
+                actionID, tip, secretTip = ResolveSlotSpellID(slot, actionID)
+                local name, _, rank, currentRankNum = NS.SpellInfo(actionID)
+                local best = name and highest[name] or nil
+                local tooltipRank, unreadable, tooltipText = TooltipRank(tip, best and best.rank)
+                if tooltipRank then
+                    currentRankNum, rank = tooltipRank, tooltipText
                 end
-                local entry = rowPool[#rowPool]
-                if entry then
-                    rowPool[#rowPool] = nil
-                else
-                    entry = {}
-                end
-                entry.slot = slot
-                entry.name = name
-                entry.currentID = actionID
-                entry.currentRank = rank or ""
-                entry.maxID = best.spellID
-                entry.maxActionID = best.actionID
-                entry.maxRank = maxRank
-                entry.maxIndex = best.index
-                entry.icon = NS.IconFor(actionID, slot)
-                entry.binding = NS.BindingFor(slot)
-                entry.placement = NS.Placement(slot)
-                rows[#rows + 1] = entry
-                if (not preserveSelection) or (not previousSlots[slot]) or oldPickedSlots[slot] then
-                    picked[slot] = true
+                if best and tooltipRank and not secretTip and not unreadable and IsGenuineUpgrade(actionID, currentRankNum, best)
+                    and not (NS.IsProtected and NS.IsProtected(actionID)) and not NS.IsProfession(name) then
+                    local maxRank = best.rank
+                    if not maxRank or maxRank == "" then
+                        local _, _, fetchedRank = NS.SpellInfo(best.spellID)
+                        maxRank = fetchedRank or ""
+                    end
+                    local entry = rowPool[#rowPool]
+                    if entry then
+                        rowPool[#rowPool] = nil
+                    else
+                        entry = {}
+                    end
+                    entry.slot = slot
+                    entry.name = name
+                    entry.currentID = actionID
+                    entry.currentRank = rank or ""
+                    entry.maxID = best.spellID
+                    entry.maxActionID = best.actionID
+                    entry.maxRank = maxRank
+                    entry.maxIndex = best.index
+                    entry.icon = NS.IconFor(actionID, slot)
+                    entry.binding = NS.BindingFor(slot)
+                    entry.placement = NS.Placement(slot)
+                    rows[#rows + 1] = entry
+                    if (not preserveSelection) or (not previousSlots[slot]) or oldPickedSlots[slot] then
+                        picked[slot] = true
+                    end
                 end
             end
         end

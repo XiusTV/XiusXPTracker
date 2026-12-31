@@ -38,6 +38,7 @@ _G["BINDING_NAME_CLICK XiusTrackerSmartBuffBtn:LeftButton"] = "All-in-One Smart 
 local STATUS_STYLE = {
     ok       = { bg = { 0.086, 0.141, 0.094, 0.92 }, bd = { 0.180, 0.490, 0.196, 0.95 }, tx = { 0.42, 0.88, 0.45 } },
     expiring = { bg = { 0.149, 0.129, 0.071, 0.92 }, bd = { 0.831, 0.627, 0.090, 0.95 }, tx = { 1.00, 0.84, 0.31 } },
+    unknown  = { bg = { 0.118, 0.110, 0.078, 0.90 }, bd = { 0.640, 0.540, 0.240, 0.92 }, tx = { 0.92, 0.82, 0.45 } },
     missing  = { bg = { 0.149, 0.071, 0.071, 0.92 }, bd = { 0.718, 0.110, 0.110, 0.95 }, tx = { 1.00, 0.42, 0.42 } },
     none     = { bg = { 0.075, 0.065, 0.060, 0.88 }, bd = { 0.420, 0.330, 0.170, 0.88 }, tx = { 0.72, 0.66, 0.56 } },
 }
@@ -86,6 +87,7 @@ local gridRows = {}
 local moverRegistered = false
 local themeCallbackRegistered = false
 local pendingCombatRefresh = false
+local pendingDragStop = false
 
 local AURA_ORDER = { "none", "devotion", "retribution", "concentration", "shadow", "frost", "fire", "sanctity" }
 
@@ -495,6 +497,10 @@ local function ApplyGridSuiteChrome(frame)
 end
 
 function UI.ApplyTheme()
+    if BA.InLockdown() then
+        pendingCombatRefresh = true
+        return
+    end
     if barFrame then
         ApplyHudSuiteChrome(barFrame)
     end
@@ -578,15 +584,6 @@ local function ApplyGridScale()
     if gridFrame then gridFrame:SetScale(s) end
 end
 
-function UI.FlushPending()
-    if pendingCombatRefresh and not BA.InLockdown() then
-        pendingCombatRefresh = false
-        ApplyBarScale()
-        ApplyGridScale()
-        UI.Refresh()
-    end
-end
-
 local function ApplyFramePos(frame, posKey, def)
     if not frame or BA.InLockdown() then
         return
@@ -607,10 +604,30 @@ local function SaveFramePos(frame, posKey)
     local p, _, rp, x, y = frame:GetPoint(1)
     if p and x and y then
         BA.DB()[posKey] = { p, rp or p, floor(x + 0.5), floor(y + 0.5) }
+        if posKey == "barPos" and _G.XiusCore and _G.XiusCore.Mover then
+            _G.XiusCore.Mover:SyncSavedPosition("XiusTrackerBuffBar", p, rp, x, y)
+        end
     end
     if frame.SetUserPlaced then
         frame:SetUserPlaced(false)
     end
+end
+
+function UI.FlushPending()
+    if not pendingCombatRefresh or BA.InLockdown() then
+        return
+    end
+    pendingCombatRefresh = false
+    if pendingDragStop then
+        pendingDragStop = false
+        barFrame:StopMovingOrSizing()
+        SaveFramePos(barFrame, "barPos")
+    end
+    if popoutFrame and not popActiveClass then
+        popoutFrame:Hide()
+    end
+    -- Init also handles a deferred login, registers the mover once and refreshes.
+    UI.Init()
 end
 
 local function CycleKey(list, current, delta)
@@ -649,7 +666,9 @@ end
 
 local function HidePopout()
     popActiveClass = nil
-    if popoutFrame and not BA.InLockdown() then
+    if BA.InLockdown() then
+        pendingCombatRefresh = true
+    elseif popoutFrame then
         popoutFrame:Hide()
     end
 end
@@ -1056,6 +1075,11 @@ local function EnsureBuffBar()
         barFrame:StartMoving()
     end)
     handleBtn:SetScript("OnDragStop", function()
+        if BA.InLockdown() then
+            pendingDragStop = true
+            pendingCombatRefresh = true
+            return
+        end
         barFrame:StopMovingOrSizing()
         SaveFramePos(barFrame, "barPos")
     end)
@@ -1087,7 +1111,15 @@ local function EnsureBuffBar()
     return barFrame
 end
 
-local function AcquireClassBtn(index)
+local function AcquireClassBtn(index, locked, key)
+    if locked then
+        -- Only refresh indicators for an existing row with the same assignment.
+        local btn = classBtns[index]
+        if btn and (btn._classToken or (btn._summary and btn._summary.assigned)) == key then
+            return btn
+        end
+        return nil
+    end
     if classBtns[index] then
         return classBtns[index]
     end
@@ -1676,6 +1708,13 @@ local function LayoutSlotButton(btn, kind, horiz)
 end
 
 function UI.Refresh()
+    local locked = BA.InLockdown()
+    if locked then
+        pendingCombatRefresh = true
+        if not barFrame then
+            return
+        end
+    end
     local db = BA.DB()
     local activeForPlayer = BA.IsActiveForPlayer()
     if not barFrame then
@@ -1684,14 +1723,11 @@ function UI.Refresh()
         end
         EnsureBuffBar()
     end
-    local locked = BA.InLockdown()
     local horiz = IsHorizontal()
     if not locked then
         ApplyBarScale()
         ApplyGridScale()
         barFrame:SetShown(activeForPlayer)
-    else
-        pendingCombatRefresh = true
     end
     if not barFrame:IsShown() then
         return
@@ -1847,7 +1883,8 @@ function UI.Refresh()
             local showRow = s and (s.total > 0 or not db.hideEmptyClasses)
             if showRow then
                 rowIdx = rowIdx + 1
-                local btn = AcquireClassBtn(rowIdx)
+                local btn = AcquireClassBtn(rowIdx, locked, cls)
+                if not btn then return end
                 btn._classToken = cls
                 if not locked then
                     PositionClassBtn(btn, rowIdx)
@@ -1879,8 +1916,11 @@ function UI.Refresh()
                 else
                     btn.buffIcon:Hide()
                 end
-                if s.state == "missing" and s.missing > 0 then
-                    btn.timerFS:SetText(format("-%d/%d", s.missing, s.total))
+                if s.state == "unknown" then
+                    btn.timerFS:SetText("?")
+                elseif s.state == "missing" and s.missing > 0 then
+                    local covered = max(0, (s.total or 0) - (s.missing or 0))
+                    btn.timerFS:SetText(format("%d/%d", covered, s.total or 0))
                 elseif s.minRem then
                     btn.timerFS:SetText(FormatClock(s.minRem))
                 else
@@ -1890,10 +1930,11 @@ function UI.Refresh()
             end
         end
     else
-        for _, s in pairs(State.summary) do
+        for buffKey, s in pairs(State.summary) do
             if s.total and s.total > 0 then
                 rowIdx = rowIdx + 1
-                local btn = AcquireClassBtn(rowIdx)
+                local btn = AcquireClassBtn(rowIdx, locked, buffKey)
+                if not btn then return end
                 btn._classToken = nil
                 btn._summary = s
                 btn._tipHeader = s.fullLabel or s.label or "Buff"
@@ -1921,8 +1962,11 @@ function UI.Refresh()
                 btn.buffIcon:SetTexture(s.icon or 135932)
                 btn.buffIcon:SetAlpha(1)
                 btn.buffIcon:Show()
-                if s.state == "missing" and s.missing > 0 then
-                    btn.timerFS:SetText(format("-%d/%d", s.missing, s.total))
+                if s.state == "unknown" then
+                    btn.timerFS:SetText("?")
+                elseif s.state == "missing" and s.missing > 0 then
+                    local covered = max(0, (s.total or 0) - (s.missing or 0))
+                    btn.timerFS:SetText(format("%d/%d", covered, s.total or 0))
                 elseif s.minRem then
                     btn.timerFS:SetText(FormatClock(s.minRem))
                 else
@@ -1954,6 +1998,10 @@ function UI.Refresh()
 end
 
 function UI.Init()
+    if BA.InLockdown() then
+        pendingCombatRefresh = true
+        return
+    end
     EnsureBuffBar()
     if not themeCallbackRegistered then
         local lib = SettingsLib()
@@ -1966,10 +2014,7 @@ function UI.Init()
         local core = _G.XiusCore
         if core and type(core.RegisterMover) == "function" then
             pcall(core.RegisterMover, core, "XiusTrackerBuffBar", barFrame, "Buff Assignments Bar",
-                function(unlocked)
-                    BA.DB().lockBar = not unlocked
-                    UI.Refresh()
-                end,
+                nil,
                 function()
                     BA.DB().barPos = { "CENTER", "CENTER", -220, 120 }
                     ApplyFramePos(barFrame, "barPos", BA.DEFAULTS.barPos)

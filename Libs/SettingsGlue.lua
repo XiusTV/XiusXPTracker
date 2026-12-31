@@ -20,12 +20,13 @@ if not Lib or not Lib.RegisterModule then
 end
 
 local SUB_TABS = {
-    { id = "general", text = "General", width = 82 },
-    { id = "xprep", text = "XP & Rep", width = 88 },
-    { id = "farm", text = "Farm / GPH", width = 94 },
-    { id = "killstreak", text = "Kill Streak", width = 90 },
-    { id = "bufftracker", text = "Buff Tracker", width = 98 },
-    { id = "spellupgrade", text = "Spell Upgrade", width = 104 },
+    { id = "general", text = "General", width = 76 },
+    { id = "xprep", text = "XP & Rep", width = 82 },
+    { id = "farm", text = "Farm / GPH", width = 88 },
+    { id = "instances", text = "Instances", width = 84 },
+    { id = "killstreak", text = "Kill Streak", width = 84 },
+    { id = "bufftracker", text = "Buff Tracker", width = 92 },
+    { id = "spellupgrade", text = "Spell Upgrade", width = 98 },
 }
 
 local KS_SOUND_CHANNEL_ITEMS = {
@@ -182,9 +183,21 @@ local function BuildGeneralTab(api, db, Apply, Bool)
 
     api:AddSection("Flight & World Refresh")
     Bool("worldRefreshAlert", "World refresh countdown", "Shows a countdown when WoW Forever announces a world refresh. Stays hidden if this client has no refresh timer.")
-    Bool("flightTimer", "Flight timer", "Shows the flight countdown. Xius Maps draws the full route timer when that addon is loaded.")
-    Bool("flightFlash", "Flash taskbar before landing", "Flashes the game icon shortly before a flight lands.")
-    Bool("killsToLevelTip", "Kills to level on mob tooltips", "Lets Xius Tooltip show about how many kills of that mob remain to the next level.")
+    if FBT.MapsOwnsFlight() then
+        api:AddButtonRow("Flight timer and landing flash", "Open Xius Maps", function()
+            Lib:Open("Maps", "flight")
+        end, "Xius Maps controls the in-flight timer and taskbar flash on its Flight Map tab.")
+    else
+        Bool("flightTimer", "Flight timer", "Shows the flight countdown.")
+        Bool("flightFlash", "Flash taskbar before landing", "Flashes the game icon shortly before a flight lands.")
+    end
+    if FBT.TooltipOwnsKills() then
+        api:AddButtonRow("Kills to level on mob tooltips", "Open Xius Tooltip", function()
+            Lib:Open("Tooltip", "content")
+        end, "Use the kills-to-level setting on the Tooltip Content tab in Xius Tooltip.")
+    else
+        Bool("killsToLevelTip", "Kills to level on mob tooltips", "Shows how many kills of this mob remain to the next level.")
+    end
 
     api:AddSection("Lock & Expansion")
     Bool("isLocked", "Lock XP/rep card", "Prevents resizing. Unlock Frames in /xius still moves it.")
@@ -870,6 +883,12 @@ Lib:RegisterModule({
             BuildXPRepTab(api, db, Apply, Bool)
         elseif subTab == "farm" then
             BuildFarmTab(api, db, Apply, Bool)
+        elseif subTab == "instances" then
+            if FBT.InstanceTracker and FBT.InstanceTracker.UI and FBT.InstanceTracker.UI.BuildOptionsTab then
+                FBT.InstanceTracker.UI.BuildOptionsTab(api)
+            else
+                api:AddNote("Instance Tracker module is not loaded.")
+            end
         elseif subTab == "killstreak" then
             BuildKillStreakTab(api)
         elseif subTab == "bufftracker" then

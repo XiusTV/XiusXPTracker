@@ -494,7 +494,7 @@ function Fn.InCombatLocked()
 end
 
 function Fn.ValueHidden(v)
-    if v == nil then
+    if type(v) == "nil" then
         return false
     end
     local sv = S.secrets
@@ -1688,6 +1688,7 @@ function Fn.EnsureCareerTable()
 end
 
 function Fn.MarkCareerActivity()
+    if session.active and not S.ticker and Fn.SettleHUDTime then Fn.SettleHUDTime() end
     S.careerLastActivityAt = GetTime()
 end
 
@@ -1756,11 +1757,13 @@ function Fn.TickCareerActiveTime()
     end
     local dt = now - S.careerLastTickAt
     S.careerLastTickAt = now
-    if dt <= 0 or dt > 5 then
+    if dt <= 0 then
         return
     end
     if Fn.IsPlayerAFKOrIdle(now) then
-        return
+        if dt <= 5 then return end
+        dt = math.min(dt, S.careerLastActivityAt + C.CAREER_IDLE_THRESHOLD - (now - dt))
+        if dt <= 0 then return end
     end
     local level = Fn.PublicNumber(UnitLevel("player"), session.lastLevel or 1)
     if level <= 0 then
@@ -1927,11 +1930,23 @@ end
 
 function Fn.EnsureAccountCharacter()
     local acct = Fn.EnsureAccountLeveling()
-    local key, display, first, surname, realm = Fn.GetPlayerIdentity()
+    local legacy, display, first, surname, realm = Fn.GetPlayerIdentity()
+    local core = _G.XiusCore
+    local key = core and core.GetCharacterKey and core:GetCharacterKey(true)
     if not key then
         return nil, acct
     end
     local char = acct.characters[key]
+    if type(char) ~= "table" and type(acct.characters[legacy]) == "table" then
+        local function Copy(src)
+            local dst = {}
+            for k, v in pairs(src) do dst[k] = type(v) == "table" and Copy(v) or v end
+            return dst
+        end
+        char = Copy(acct.characters[legacy])
+        char.legacyKey = legacy
+        acct.characters[key] = char
+    end
     if type(char) ~= "table" then
         char = {
             key = key,
@@ -2100,11 +2115,14 @@ function Fn.RebuildAccountLevelAverages()
     local maxSplit = C.MAX_LEVEL_SPLITS or 59
     local averages = {}
     local medians = {}
-    local sampleCounts = {}
+    local sampleCounts, migrated = {}, {}
+    for _, char in pairs(acct.characters) do
+        if type(char) == "table" and char.legacyKey then migrated[char.legacyKey] = true end
+    end
     for lvl = 1, maxSplit do
         local bucket = {}
-        for _, char in pairs(acct.characters) do
-            if type(char) == "table" and type(char.levelSplits) == "table" then
+        for key, char in pairs(acct.characters) do
+            if not migrated[key] and type(char) == "table" and type(char.levelSplits) == "table" then
                 local secs = char.levelSplits[lvl]
                 if type(secs) == "number" and secs > 30 and secs < (48 * 3600) then
                     bucket[#bucket + 1] = secs
@@ -2164,7 +2182,7 @@ function Fn.TickAccountLeveling()
     end
     local dt = now - S.accountLastTickAt
     S.accountLastTickAt = now
-    if dt <= 0 or dt > 5 then
+    if dt <= 0 then
         return
     end
     local char = Fn.EnsureAccountCharacter()
@@ -2176,7 +2194,12 @@ function Fn.TickAccountLeveling()
         S.accountLevelEnteredAt = now
     end
     if Fn.IsAccountLevelIdle(now, char) then
-        return
+        if dt <= 5 then return end
+        local lastXP = char.lastXPGainAt or S.accountLastXPAt or 0
+        if lastXP <= 0 then lastXP = char.levelEnteredAt end
+        local cutoff = math.min(S.careerLastActivityAt + C.CAREER_IDLE_THRESHOLD, lastXP + (C.ACCOUNT_XP_IDLE or 900))
+        dt = math.min(dt, cutoff - (now - dt))
+        if dt <= 0 then return end
     end
     local level = Fn.PublicNumber(UnitLevel("player"), char.level or 1)
     char.level = level
@@ -2422,7 +2445,8 @@ end
 
 function FBT:PruneAccountLevelingHistory()
     local acct = Fn.EnsureAccountLeveling()
-    local myKey = select(1, Fn.GetPlayerIdentity())
+    local core = _G.XiusCore
+    local myKey = core and core.GetCharacterKey and core:GetCharacterKey(true)
     local removed = 0
     for key, char in pairs(acct.characters) do
         if key ~= myKey then
@@ -2603,97 +2627,159 @@ function Fn.InstanceElapsed()
     return math.max(0, GetTime() - start)
 end
 
-function Fn.SyncInstanceRunTimer()
-    local db = FBT.db
-    local allowRestart = not db or db.resetInstanceTimerOnEnter ~= false
-    local inInstance = false
-    local instType
-    if IsInInstance then
-        local ok, inside, itype = pcall(IsInInstance)
-        -- Secret instance flags: leave the live run timer alone (do not wipe on /reload).
-        if not ok or Fn.ValueHidden(inside) or Fn.ValueHidden(itype) then
-            return
+-- A creature GUID carries a zone UID in field five. Never use a player GUID
+-- or a creature from another map as evidence that the current run changed.
+function Fn.InstanceZoneUID(mapID)
+    if not UnitGUID then return end
+    local ok, raw = pcall(UnitGUID, "target")
+    if not ok then return end
+    local guid = Fn.PublicString(raw)
+    if not guid then return end
+    local map, uid = string.match(guid, "^Creature%-%d+%-%d+%-(%d+)%-(%d+)%-%d+%-")
+    if tonumber(map) == mapID and uid and uid ~= "0" then
+        return uid
+    end
+end
+
+function Fn.PublishInstanceVisit(visit)
+    local farm = FBT.Farm
+    if farm and farm.initialized and farm.listening then
+        farm:OnZoneUpdated(visit)
+    end
+    local tracker = FBT.InstanceTracker
+    if tracker and tracker.state.enabled then
+        tracker.ApplyVisit(visit)
+    end
+end
+
+-- The Farm lockout history also needs successful resets when /xit is off.
+function Fn.SyncInstanceListeners()
+    if not S.trackFrame then return end
+    local tracker = FBT.InstanceTracker
+    if not FBT.db or FBT.db.enabled ~= false or (tracker and tracker.state.enabled) then
+        Fn.SafeRegisterEvent(S.trackFrame, "CHAT_MSG_SYSTEM")
+        Fn.SafeRegisterEvent(S.trackFrame, "ZONE_CHANGED_NEW_AREA")
+        Fn.SafeRegisterEvent(S.trackFrame, "UPDATE_INSTANCE_INFO")
+    else
+        S.trackFrame:UnregisterEvent("CHAT_MSG_SYSTEM")
+        S.trackFrame:UnregisterEvent("ZONE_CHANGED_NEW_AREA")
+        S.trackFrame:UnregisterEvent("UPDATE_INSTANCE_INFO")
+        S.trackFrame:UnregisterEvent("PLAYER_TARGET_CHANGED")
+        session.targetListening = nil
+        if session.outdoorTimer then
+            session.outdoorTimer:Cancel()
+            session.outdoorTimer = nil
         end
-        inInstance = inside and true or false
-        instType = itype
     end
-    -- Ignore open-world / none; track dungeon, raid, arena, pvp.
-    if type(instType) ~= "string" then
-        instType = nil
+end
+
+function Fn.InstanceSystemMessage(raw)
+    local msg = Fn.PublicString(raw)
+    if not msg then return end
+    local template = _G.INSTANCE_RESET_SUCCESS
+    local name
+    if template then
+        local prefix, suffix = string.match(template, "^(.-)%%s(.*)$")
+        if prefix and msg:sub(1, #prefix) == prefix and msg:sub(#msg - #suffix + 1) == suffix then
+            name = msg:sub(#prefix + 1, #msg - #suffix)
+        end
     end
-    if not inInstance or instType == nil or instType == "none" then
-        -- PLAYER_ENTERING_WORLD often reports outdoors during the load screen.
-        -- Keep the live run clock until a delayed / instance-info confirm clears it.
-        if session.instanceStartTime and not session._instanceOutdoorsConfirm then
-            session._instanceOutdoorsConfirm = true
-            if C_Timer and C_Timer.After then
-                C_Timer.After(1.25, function()
-                    session._instanceOutdoorsConfirm = nil
-                    Fn.SyncInstanceRunTimer()
-                end)
+    local char = XiusXPRepTrackerCharDB
+    if name and char then
+        local current, previous = char.instanceVisit, char.lastInstanceVisit
+        if current and current.name == name then current.reset = true end
+        if previous and previous.name == name then previous.reset = true end
+    end
+    local tracker = FBT.InstanceTracker
+    if tracker and tracker.state.enabled then tracker.AnnounceReset(msg, name) end
+end
+
+function Fn.SyncInstanceRunTimer(confirm)
+    if FBT.db and FBT.db.enabled == false and not (FBT.InstanceTracker and FBT.InstanceTracker.state.enabled) then
+        return
+    end
+    local char = XiusXPRepTrackerCharDB
+    if type(char) ~= "table" or not IsInInstance then return end
+    local ok, inside, kind = pcall(IsInInstance)
+    if not ok or Fn.ValueHidden(inside) or Fn.ValueHidden(kind)
+        or type(inside) ~= "boolean" or type(kind) ~= "string" then
+        return
+    end
+    local visit = char.instanceVisit
+    if not inside then
+        if kind ~= "none" then return end
+        if (visit or session.inInstance or session.instanceStartTime) and C_Timer and C_Timer.NewTimer then
+            if FBT.InstanceTracker and FBT.InstanceTracker.state.enabled then FBT.InstanceTracker.SuspendEvents() end
+            if not confirm then
+                if not session.outdoorTimer then
+                    local timer
+                    timer = C_Timer.NewTimer(1.25, function()
+                        if session.outdoorTimer ~= timer then return end
+                        Fn.SyncInstanceRunTimer(timer)
+                        if session.outdoorTimer == timer then session.outdoorTimer = nil end
+                        FBT:RequestRefresh(true)
+                    end)
+                    session.outdoorTimer = timer
+                end
+                return
             end
-            return
+            if session.outdoorTimer ~= confirm then return end
+        end
+        if visit then
+            visit.leftAt = time()
+            char.lastInstanceVisit = visit
+            char.instanceVisit = nil
         end
         session.inInstance = false
         session.lastInstanceID = nil
         session.instanceStartTime = nil
-        session._instanceOutdoorsConfirm = nil
+        if S.trackFrame then S.trackFrame:UnregisterEvent("PLAYER_TARGET_CHANGED") end
+        session.targetListening = nil
+        Fn.PublishInstanceVisit(nil)
         return
     end
-    session._instanceOutdoorsConfirm = nil
-
-    local mapID, difficultyID, name = 0, 0, nil
-    if GetInstanceInfo then
-        -- GetInstanceInfo: name, type, difficultyID, difficultyName, maxPlayers,
-        -- dynamicDifficulty, isDynamic, instanceMapID, ...
-        local ok, n, _, diff, _, _, _, _, mid = pcall(GetInstanceInfo)
-        if ok then
-            if not Fn.ValueHidden(n) and type(n) == "string" and n ~= "" then
-                name = n
-            end
-            if not Fn.ValueHidden(diff) and type(diff) == "number" then
-                difficultyID = diff
-            end
-            if not Fn.ValueHidden(mid) and type(mid) == "number" and mid > 0 then
-                mapID = mid
-            end
-        end
+    if session.outdoorTimer then
+        session.outdoorTimer:Cancel()
+        session.outdoorTimer = nil
     end
-
-    -- Prefer a unique instance GUID fragment so soft-resets and chained runs get a fresh clock.
-    local guidFragment
-    if UnitGUID then
-        local okGuid, raw = pcall(UnitGUID, "player")
-        if okGuid and not Fn.ValueHidden(raw) and type(raw) == "string" then
-            guidFragment = raw:match("^[^%-]+%-%d+%-%d+%-%d+%-%d+%-(%d+)")
-        end
+    if kind == "none" or not GetInstanceInfo then return end
+    local valid, name, infoType, diff, _, _, _, _, map = pcall(GetInstanceInfo)
+    if not valid or Fn.ValueHidden(name) or Fn.ValueHidden(infoType) or Fn.ValueHidden(diff)
+        or Fn.ValueHidden(map) or kind ~= infoType or type(name) ~= "string" or name == ""
+        or type(diff) ~= "number" or type(map) ~= "number" or map <= 0 then
+        return
     end
-
-    local instID
-    if mapID > 0 then
-        instID = tostring(mapID) .. ":" .. tostring(difficultyID)
-        if guidFragment then
-            instID = instID .. ":" .. guidFragment
+    local base = kind .. ":" .. map .. ":" .. diff
+    local uid = Fn.InstanceZoneUID(map)
+    local now = time()
+    if not visit or visit.reset or visit.base ~= base or (uid and visit.uid and uid ~= visit.uid) then
+        local previous = char.lastInstanceVisit
+        char.instanceSequence = (char.instanceSequence or 0) + 1
+        local key = base .. ":" .. char.instanceSequence
+        local lockout = key
+        -- A quick return without a reset is another entry into the same lockout.
+        if not visit and previous and previous.base == base and not previous.reset
+            and now - previous.leftAt < 1800 and (not uid or not previous.uid or uid == previous.uid) then
+            lockout = previous.lockout
+            uid = uid or previous.uid
         end
-    elseif name then
-        instID = name .. ":" .. tostring(difficultyID)
-        if guidFragment then
-            instID = instID .. ":" .. guidFragment
-        end
-    else
-        instID = guidFragment or (tostring(instType or "instance") .. ":" .. tostring(GetTime()))
+        visit = { key = key, base = base, uid = uid, map = map, kind = kind,
+            name = name, enteredAt = now, lockout = lockout }
+        char.instanceVisit = visit
+    elseif uid then
+        visit.uid = uid
     end
-
+    local restart = not FBT.db or FBT.db.resetInstanceTimerOnEnter ~= false
+    if not session.instanceStartTime or (restart and session.lastInstanceID ~= visit.key) then
+        session.instanceStartTime = GetTime() - math.max(0, now - visit.enteredAt)
+    end
+    session.lastInstanceID = visit.key
     session.inInstance = true
-    if allowRestart and session.lastInstanceID ~= instID then
-        session.lastInstanceID = instID
-        session.instanceStartTime = GetTime()
-    elseif not session.instanceStartTime then
-        session.lastInstanceID = instID
-        session.instanceStartTime = GetTime()
-    elseif not session.lastInstanceID then
-        session.lastInstanceID = instID
+    if S.trackFrame and not session.targetListening then
+        Fn.SafeRegisterEvent(S.trackFrame, "PLAYER_TARGET_CHANGED")
+        session.targetListening = true
     end
+    Fn.PublishInstanceVisit(visit)
 end
 
 function Fn.SuppressPlayedOnChatFrame(cf)
@@ -2938,6 +3024,7 @@ function FBT:ApplyVisibility()
         return
     end
     if self.db.enabled == false then
+        S.clockDisabled = true
         ui.card:Hide()
         if ui.panel then
             ui.panel:Hide()
@@ -3789,7 +3876,11 @@ function Fn.MakeGearButton(parent, size, keepExpanded)
     btn:SetSize(size, size)
     Fn.StyleMeterButton(btn, function(_, entering)
         if entering then
-            FBT:ShowTooltip(btn, "Settings", "Open options. Right-click the bar also works.")
+            local tipBody = "Open options. Right-click the bar also works."
+            if FBT.InstanceTracker and FBT.InstanceTracker.GetLockoutSummaryLine then
+                tipBody = tipBody .. "\nInstances: " .. FBT.InstanceTracker.GetLockoutSummaryLine() .. "\nMiddle-Click or /xit: Instance Tracker"
+            end
+            FBT:ShowTooltip(btn, "Settings", tipBody)
         else
             FBT:HideTooltip()
         end
@@ -3802,7 +3893,7 @@ function Fn.MakeGearButton(parent, size, keepExpanded)
         end
     end)
     btn:EnableMouse(true)
-    btn:RegisterForClicks("LeftButtonUp")
+    btn:RegisterForClicks("LeftButtonUp", "MiddleButtonUp")
     local tex = btn:CreateTexture(nil, "ARTWORK")
     tex:SetSize(math.max(10, size - 6), math.max(10, size - 6))
     tex:SetPoint("CENTER", 0, 0)
@@ -3819,7 +3910,13 @@ function Fn.MakeGearButton(parent, size, keepExpanded)
     else
         tex:Hide()
     end
-    btn:SetScript("OnClick", function()
+    btn:SetScript("OnClick", function(_, mouseBtn)
+        if mouseBtn == "MiddleButton" then
+            if FBT.InstanceTracker and FBT.InstanceTracker.UI and FBT.InstanceTracker.UI.Toggle then
+                FBT.InstanceTracker.UI.Toggle()
+            end
+            return
+        end
         if Fn.OpenSettingsFromUI then
             Fn.OpenSettingsFromUI()
         end
@@ -4328,7 +4425,7 @@ function Fn.ScanQuestLogPredictions()
         }
         S.questPred = pred
     end
-    local completedXP, allXP, completedRep, allRep = 0, 0, 0, 0
+    local completedXP, allXP, completedRep, allRep, completedCount = 0, 0, 0, 0, 0
     local watchedID = Fn.GetWatchedFactionIDForQuests()
     -- One selection snapshot for the whole scan (avoids N restore round-trips).
     S.questScanBatch = true
@@ -4368,6 +4465,9 @@ function Fn.ScanQuestLogPredictions()
                 if row.isComplete then
                     completedXP = completedXP + xp
                     completedRep = completedRep + rep
+                    if xp > 0 then
+                        completedCount = completedCount + 1
+                    end
                 end
             end
         end
@@ -4401,6 +4501,9 @@ function Fn.ScanQuestLogPredictions()
                     if Fn.QuestIsComplete(questID, info) then
                         completedXP = completedXP + xp
                         completedRep = completedRep + rep
+                        if xp > 0 then
+                            completedCount = completedCount + 1
+                        end
                     end
                 end
             end
@@ -4413,6 +4516,7 @@ function Fn.ScanQuestLogPredictions()
     S.questScanDidSelect = false
     S.questScanPrevSel = nil
     pred.completedXP = completedXP
+    pred.completedCount = completedCount
     pred.allXP = allXP
     pred.completedRep = completedRep
     pred.allRep = allRep
@@ -6032,15 +6136,18 @@ function Fn.BuildXPBarTooltipBody()
         maxXP = 1
     end
     local pred = S.questPred or {}
-    local ready = tonumber(pred.completedXP) or 0
-    local all = tonumber(pred.allXP) or 0
+    local atMax = Fn.IsPlayerMaxLevel()
+    local ready = (not atMax and tonumber(pred.completedXP)) or 0
+    local readyCount = (not atMax and tonumber(pred.completedCount)) or 0
+    local all = (not atMax and tonumber(pred.allXP)) or 0
     local lines = {}
     lines[#lines + 1] = string.format("%s / %s (%s)", Fn.FormatNumber(current), Fn.FormatNumber(maxXP), Fn.FormatPercent(current, maxXP))
     if ready > 0 then
+        local countTag = readyCount > 0 and string.format(" (%d)", readyCount) or ""
         if (current + ready) >= maxXP then
-            lines[#lines + 1] = string.format("Completed Quests: +%s XP (Ding!)", Fn.FormatNumber(ready))
+            lines[#lines + 1] = string.format("Completed Quests%s: +%s XP (Ding!)", countTag, Fn.FormatNumber(ready))
         else
-            lines[#lines + 1] = string.format("Completed Quests: +%s XP", Fn.FormatNumber(ready))
+            lines[#lines + 1] = string.format("Completed Quests%s: +%s XP", countTag, Fn.FormatNumber(ready))
         end
     end
     if all > 0 then
@@ -6676,22 +6783,43 @@ function FBT:ResetSession()
     self:Refresh()
 end
 
--- Single 1 Hz ticker for career/account ticks + light UI refresh (no per-frame OnUpdate).
+function Fn.SettleHUDTime()
+    Fn.TickCareerActiveTime()
+    Fn.TickAccountLeveling()
+end
+
 function Fn.EnsureSessionTicker()
+    local function Visible(widget)
+        if not widget then return false end
+        local shown = widget:IsVisible()
+        return not Fn.ValueHidden(shown) and shown
+    end
+    local visible = Visible(ui.card) or Visible(ui.panel)
+    if not visible or not session.active or (FBT.db and FBT.db.enabled == false) then
+        if S.ticker then
+            S.ticker:Cancel()
+            S.ticker = nil
+            Fn.SettleHUDTime()
+        end
+        return
+    end
     if S.ticker then
         return
     end
-    if FBT.db and FBT.db.enabled == false then
-        return
+    if S.clockDisabled then
+        S.careerLastTickAt, S.accountLastTickAt = GetTime(), GetTime()
+        S.clockDisabled = nil
     end
     if not (C_Timer and C_Timer.NewTicker) then
         return
     end
+    Fn.SettleHUDTime()
     local sweep = 0
     S.playedPersistTick = 0
     S.ticker = C_Timer.NewTicker(1.0, function()
-        Fn.TickCareerActiveTime()
-        Fn.TickAccountLeveling()
+        Fn.SettleHUDTime()
+        local farm = FBT.Farm
+        if farm and (farm:IsRunning() or farm.inFarmInstance) then farm:RefreshHUD() end
         S.playedPersistTick = (S.playedPersistTick or 0) + 1
         if S.playedPersistTick >= 30 then
             S.playedPersistTick = 0
@@ -7386,6 +7514,8 @@ function FBT:CreateStatsPanel()
     end)
 
     ui.panel = panel
+    panel:HookScript("OnShow", Fn.EnsureSessionTicker)
+    panel:HookScript("OnHide", Fn.EnsureSessionTicker)
     ui.panelGrip = grip
 end
 
@@ -7541,6 +7671,8 @@ function FBT:CreateUI()
     repBar:Hide()
 
     ui.card = card
+    card:HookScript("OnShow", Fn.EnsureSessionTicker)
+    card:HookScript("OnHide", Fn.EnsureSessionTicker)
     ui.header = header
     ui.badge = badge
     ui.levelText = levelText
@@ -7939,6 +8071,7 @@ function FBT:SyncTrackingEvents()
     if not f then
         return
     end
+    Fn.SyncInstanceListeners()
     local xpOn = not (self.db and self.db.enabled == false)
     local streakOn = self.KillStreak and self.KillStreak.GetDB and self.KillStreak:GetDB()
     streakOn = streakOn and streakOn.enabled and true or false
@@ -7967,14 +8100,12 @@ function FBT:SyncTrackingEvents()
         "UPDATE_EXHAUSTION",
         "MAJOR_FACTION_RENOWN_LEVEL_CHANGED",
         "EDIT_MODE_LAYOUT_UPDATED",
-        "UPDATE_INSTANCE_INFO",
         "QUEST_LOG_UPDATE",
         "QUEST_ACCEPTED",
         "QUEST_REMOVED",
         "UNIT_QUEST_LOG_CHANGED",
         "PLAYER_REGEN_DISABLED",
         "PLAYER_REGEN_ENABLED",
-        "ZONE_CHANGED_NEW_AREA",
     }
     for i = 1, #optional do
         if xpOn then
@@ -8067,12 +8198,27 @@ function FBT:RegisterTracking()
         if event == "PLAYER_LEVEL_UP" and FBT.SpellUpgrade and FBT.SpellUpgrade.OnLevelUp then
             FBT.SpellUpgrade.OnLevelUp()
         end
+        if event == "CHAT_MSG_SYSTEM" then
+            Fn.InstanceSystemMessage(...)
+            return
+        end
+        if event == "PLAYER_TARGET_CHANGED" then
+            if session.inInstance and not session.outdoorTimer then
+                local visit = XiusXPRepTrackerCharDB.instanceVisit
+                local uid = visit and Fn.InstanceZoneUID(visit.map)
+                if uid and uid ~= visit.uid then Fn.SyncInstanceRunTimer() end
+            end
+            return
+        end
         -- Soft-disable: keep PEW/LOGOUT/TIME_PLAYED for SV integrity; skip UI/session work.
         if FBT.db and FBT.db.enabled == false
             and event ~= "PLAYER_ENTERING_WORLD"
             and event ~= "PLAYER_LOGOUT"
             and event ~= "TIME_PLAYED_MSG"
             and event ~= "ADDON_LOADED" then
+            if event == "ZONE_CHANGED_NEW_AREA" or event == "UPDATE_INSTANCE_INFO" then
+                Fn.SyncInstanceRunTimer()
+            end
             return
         end
         if event == "PLAYER_XP_UPDATE" then
@@ -8093,6 +8239,7 @@ function FBT:RegisterTracking()
                 Fn.RecordLevelXPMax(oldLevel, session.lastXPMax)
             end
             Fn.OnXPUpdate(newLevel)
+            Fn.QueueQuestPredictionScan()
             Fn.AccountFinalizeLevelSplit(oldLevel)
             Fn.PersistPlayedToSaved()
             -- Level-/played resets; keep playedTotal + playedStamp so lifetime TTL stays continuous.
@@ -8108,6 +8255,7 @@ function FBT:RegisterTracking()
             Fn.RestorePlayedChatFrames()
             FBT:RequestRefresh(true)
         elseif event == "PLAYER_LOGOUT" then
+        Fn.SettleHUDTime()
             Fn.AccountOnLogoutFlush()
         elseif event == "UPDATE_FACTION" or event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
             Fn.QueueQuestPredictionScan()

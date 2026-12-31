@@ -30,6 +30,14 @@ local refreshPending = false
 local extraFrame
 local lastAlertCount = 0
 
+local foodClassifyCache, statFoodCache, pendingFood = {}, {}, {}
+local xpFoodAuraCache = {}
+local foodScanTip = nil
+local foodRevision, foodLevel, foodCounts = nil, nil, {}
+local cachedFoodID = nil
+local cachedFoodCount = 0
+local knownFoodAuraSet = nil
+
 local REAGENT_FREE_LEGACY_SPELL = 1225503
 
 local function KnownSpell(spellID)
@@ -101,6 +109,276 @@ local function FirstOwnedItem(list)
         end
     end
     return nil, 0
+end
+
+local function BuildKnownFoodAuraSet()
+    if knownFoodAuraSet then
+        return knownFoodAuraSet
+    end
+    knownFoodAuraSet = {}
+    local auras = Data.CONSUMABLES and Data.CONSUMABLES.food and Data.CONSUMABLES.food.auras
+    if type(auras) == "table" then
+        for i = 1, #auras do
+            knownFoodAuraSet[auras[i]] = true
+        end
+    end
+    return knownFoodAuraSet
+end
+
+local function LineGrantsXPFoodBuff(text)
+    if not text or text == "" then
+        return false
+    end
+    local low = string.lower(text)
+    if not string.find(low, "5%", 1, true) then
+        return false
+    end
+    return (string.find(low, "experience", 1, true) ~= nil)
+        or (string.find(low, " xp", 1, true) ~= nil)
+        or (string.find(low, "xp ", 1, true) ~= nil)
+end
+
+local function LineGrantsStatFoodBuff(text)
+    local low = string.lower(text)
+    return low:find("well fed", 1, true) and (
+        low:find("stamina", 1, true) or low:find("spirit", 1, true)
+        or low:find("agility", 1, true) or low:find("strength", 1, true)
+        or low:find("intellect", 1, true) or low:find("power", 1, true)
+        or low:find("rating", 1, true) or low:find("mana per", 1, true))
+end
+
+local function ClassifyFoodItemByTooltip(itemID, matches)
+    if C_TooltipInfo and C_TooltipInfo.GetItemByID then
+        local ok, info = pcall(C_TooltipInfo.GetItemByID, itemID)
+        if ok and type(info) == "table" and not Fn.Hidden(info) and not Fn.Hidden(info.lines) and type(info.lines) == "table" and #info.lines > 0 then
+            for i = 1, #info.lines do
+                local line = info.lines[i]
+                if type(line) == "table" and not Fn.Hidden(line) then
+                    local txt = Fn.Text(line.leftText)
+                    if txt and matches(txt) then
+                        return true, true
+                    end
+                end
+            end
+            return false, true
+        end
+    end
+    if not foodScanTip then
+        foodScanTip = CreateFrame("GameTooltip", "XiusBTFoodScanTip", nil, "GameTooltipTemplate")
+        if foodScanTip and foodScanTip.SetOwner and _G.WorldFrame then
+            foodScanTip:SetOwner(_G.WorldFrame, "ANCHOR_NONE")
+        end
+    end
+    if foodScanTip and foodScanTip.SetItemByID then
+        foodScanTip:ClearLines()
+        local okSet = pcall(foodScanTip.SetItemByID, foodScanTip, itemID)
+        if okSet then
+            local n = Fn.Num(Fn.SafeCall(foodScanTip.NumLines, foodScanTip)) or 0
+            if n > 0 then
+                for i = 1, n do
+                    local fs = _G["XiusBTFoodScanTipTextLeft" .. i]
+                    if fs and fs.GetText then
+                        local txt = Fn.Text(Fn.SafeCall(fs.GetText, fs))
+                        if txt and matches(txt) then
+                            return true, true
+                        end
+                    end
+                end
+                return false, true
+            end
+        end
+    end
+    return false, false
+end
+
+local function IsXPFoodItem(itemID, statOnly)
+    local cache = statOnly and statFoodCache or foodClassifyCache
+    local cached = cache[itemID]
+    if cached ~= nil then
+        return cached
+    end
+    if C_Item and C_Item.GetItemInfoInstant then
+        local ok, _, _, _, _, _, classID, subClassID = pcall(C_Item.GetItemInfoInstant, itemID)
+        if not ok then
+            return false
+        end
+        local cID = Fn.Num(classID)
+        local sID = Fn.Num(subClassID)
+        if cID ~= 0 or (sID ~= 5 and sID ~= 0) then
+            cache[itemID] = false
+            return false
+        end
+    else
+        return false
+    end
+    local matches = statOnly and LineGrantsStatFoodBuff or LineGrantsXPFoodBuff
+    local eligible, resolved = ClassifyFoodItemByTooltip(itemID, matches)
+    if statOnly and Fn.ItemName(itemID) == "Savory Turtle Stew" then
+        eligible, resolved = true, true
+    end
+    if resolved then
+        cache[itemID] = eligible
+    else
+        pendingFood[itemID] = true
+    end
+    return eligible
+end
+
+local function FindBestOwnedXPFood(pLevel)
+    if not pLevel then return nil, 0 end
+    local inv = Fn.Service("InventoryCache")
+    local snap = inv and inv.GetSnapshot and inv:GetSnapshot()
+    local revision = snap and snap.bags and snap.bagRevision
+    if revision ~= nil and foodRevision == revision and foodLevel == pLevel then
+        return cachedFoodID, cachedFoodCount
+    end
+    foodLevel = pLevel
+    cachedFoodID = nil
+    cachedFoodCount = 0
+
+    local counts = foodCounts
+    if revision == nil or revision ~= foodRevision then
+        foodRevision = revision
+        for id in pairs(counts) do counts[id] = nil end
+        local maxBag = _G.NUM_BAG_SLOTS or 4
+        if snap and snap.bags then
+            for i = 1, #snap.bags do
+                local row = snap.bags[i]
+                local id = row.itemID
+                if id then counts[id] = (counts[id] or 0) + (row.count or 1) end
+            end
+        elseif C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID then
+            for bag = 0, maxBag do
+                local numSlots = Fn.Num(Fn.SafeCall(C_Container.GetContainerNumSlots, bag)) or 0
+                for slot = 1, numSlots do
+                    local itemID = Fn.Num(Fn.SafeCall(C_Container.GetContainerItemID, bag, slot))
+                    if itemID and itemID > 0 then
+                        local stack = 1
+                        if C_Container.GetContainerItemInfo then
+                            local info = Fn.SafeCall(C_Container.GetContainerItemInfo, bag, slot)
+                            if type(info) == "table" and not Fn.Hidden(info) then
+                                stack = Fn.Num(info.stackCount) or 1
+                            end
+                        end
+                        counts[itemID] = (counts[itemID] or 0) + stack
+                    end
+                end
+            end
+        end
+    end
+
+    local bestID = nil
+    local bestCount = 0
+    local bestMinLvl = -1
+    local bestILvl = -1
+
+    for itemID, cnt in pairs(counts) do
+        if cnt > 0 and IsXPFoodItem(itemID, pLevel >= 60) then
+            local minLvl = 0
+            local iLvl = 0
+            if C_Item and C_Item.GetItemInfo then
+                local ok, _, _, _, ilvlRaw, minLvlRaw = pcall(C_Item.GetItemInfo, itemID)
+                if ok then
+                    iLvl = Fn.Num(ilvlRaw) or 0
+                    minLvl = Fn.Num(minLvlRaw) or 0
+                end
+            end
+            if minLvl <= pLevel and minLvl < 60 then
+                if (minLvl > bestMinLvl)
+                    or (minLvl == bestMinLvl and iLvl > bestILvl)
+                    or (minLvl == bestMinLvl and iLvl == bestILvl and cnt > bestCount) then
+                    bestID = itemID
+                    bestCount = cnt
+                    bestMinLvl = minLvl
+                    bestILvl = iLvl
+                end
+            end
+        end
+    end
+
+    cachedFoodID = bestID
+    cachedFoodCount = bestCount
+    return bestID, bestCount
+end
+
+local function AuraIsXPFoodBuff(index, spellID, icon)
+    if spellID and xpFoodAuraCache[spellID] ~= nil then
+        return xpFoodAuraCache[spellID]
+    end
+    if icon ~= Data.CONSUMABLES.food.iconFallback then
+        return false
+    end
+    if C_TooltipInfo and C_TooltipInfo.GetUnitBuff and index then
+        local ok, info = pcall(C_TooltipInfo.GetUnitBuff, "player", index)
+        if ok and not Fn.Hidden(info) and type(info) == "table" and not Fn.Hidden(info.lines)
+            and type(info.lines) == "table" and #info.lines > 0 then
+            for i = 1, #info.lines do
+                local line = info.lines[i]
+                if type(line) == "table" and not Fn.Hidden(line) then
+                    local txt = Fn.Text(line.leftText)
+                    if txt and LineGrantsXPFoodBuff(txt) then
+                        if spellID then xpFoodAuraCache[spellID] = true end
+                        return true
+                    end
+                end
+            end
+            if spellID then xpFoodAuraCache[spellID] = false end
+            return false
+        end
+    end
+    if spellID and C_Spell and C_Spell.GetSpellDescription then
+        local desc = Fn.Text(Fn.SafeCall(C_Spell.GetSpellDescription, spellID))
+        if desc and desc ~= "" then
+            local okXP = LineGrantsXPFoodBuff(desc)
+            xpFoodAuraCache[spellID] = okXP
+            return okXP
+        end
+    end
+    return false
+end
+
+local function FindActiveFoodAura(statOnly)
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+        local okS, sec = pcall(C_Secrets.ShouldAurasBeSecret)
+        if okS and (Fn.Hidden(sec) or sec == true) then
+            return nil, true
+        end
+    end
+    local xpAura
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        local knownAuras = BuildKnownFoodAuraSet()
+        local localized = Fn.SpellName(19705)
+        local localizedLower = localized and string.lower(localized)
+        local i = 1
+        while true do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or Fn.Hidden(aura) then return nil, true end
+            if not aura then
+                break
+            end
+            if type(aura) == "table" then
+                local sid = Fn.Num(aura.spellId)
+                local nm = Fn.Text(aura.name)
+                local lower = nm and string.lower(nm)
+                if lower == "well fed" or (lower and lower == localizedLower)
+                    or (sid and knownAuras[sid]) then
+                    return nil, true
+                end
+                local ico = Fn.Num(aura.icon)
+                if not statOnly and not xpAura and AuraIsXPFoodBuff(i, sid, ico) then
+                    xpAura = {
+                        spellId = sid,
+                        name = nm,
+                        icon = ico,
+                        duration = Fn.Num(aura.duration) or 0,
+                        expirationTime = Fn.Num(aura.expirationTime) or 0,
+                    }
+                end
+            end
+            i = i + 1
+        end
+    end
+    return xpAura
 end
 
 local function WeaponInSlot(slotID)
@@ -742,14 +1020,28 @@ local function EvaluateSpecial(def, db, char)
 
     elseif kind == "consumable" then
         local c = Data.CONSUMABLES[def.consumableKey]
-        if not c or not IsAuraListTrackable(c.auras) then return nil end
-        local itemID, cnt = FirstOwnedItem(c.items)
-        if not itemID then return nil end
-        local aura = FindPlayerAura(c.auras, c.iconFallback)
-        if not aura and c.auraName then
-            local ac = Fn.Service("AuraCache")
-            if ac and ac.GetPlayerAuraInfo then
-                aura = ac:GetPlayerAuraInfo(nil, c.auraName)
+        if not c or (def.consumableKey ~= "food" and not IsAuraListTrackable(c.auras)) then return nil end
+        local itemID, cnt
+        local aura
+        if def.consumableKey == "food" then
+            local pLevel = Fn.Num(Fn.SafeCall(_G.UnitLevel, "player"))
+            if not pLevel then
+                return nil
+            end
+            local suppress
+            aura, suppress = FindActiveFoodAura(pLevel >= 60)
+            if suppress then return nil end
+            itemID, cnt = FindBestOwnedXPFood(pLevel)
+            if not itemID then return nil end
+        else
+            itemID, cnt = FirstOwnedItem(c.items)
+            if not itemID then return nil end
+            aura = FindPlayerAura(c.auras, c.iconFallback)
+            if not aura and c.auraName then
+                local ac = Fn.Service("AuraCache")
+                if ac and ac.GetPlayerAuraInfo then
+                    aura = ac:GetPlayerAuraInfo(nil, c.auraName)
+                end
             end
         end
         if aura then
@@ -907,7 +1199,7 @@ local function EvaluateSpecial(def, db, char)
             end
         elseif type(_G.GetTrackingTexture) == "function" then
             local tex = Fn.SafeCall(_G.GetTrackingTexture)
-            if tex and not Fn.IsSecret(tex) then
+            if not Fn.Hidden(tex) and tex then
                 return nil
             end
         end
@@ -991,12 +1283,105 @@ function Engine.SetSpellUpgradeStatus(count, onClickFn)
     Engine.Refresh(false)
 end
 
+local expiryTimer = nil
+
+local function CancelExpiryTimer()
+    if expiryTimer and expiryTimer.Cancel then
+        pcall(expiryTimer.Cancel, expiryTimer)
+    end
+    expiryTimer = nil
+end
+
+local function AurasCurrentlySecret()
+    if C_Secrets and type(C_Secrets.ShouldAurasBeSecret) == "function" then
+        local ok, sec = pcall(C_Secrets.ShouldAurasBeSecret)
+        if ok and sec == true then
+            return true
+        end
+    end
+    return false
+end
+
+-- Schedule a SINGLE C_Timer targeting the soonest active buff or MH/OH weapon
+-- enchant expiration threshold (zero perpetual 1s polling tickers).
+local function ScheduleNextExpiryTimer(db)
+    CancelExpiryTimer()
+    if not (C_Timer and C_Timer.NewTimer) or AurasCurrentlySecret() then
+        return
+    end
+    local now = (GetTime and GetTime()) or 0
+    if now <= 0 then
+        return
+    end
+    local warnSec = (db and Fn.Num(db.expiringThreshold)) or 300
+    local soonestDelay = nil
+
+    local function consider(expTime)
+        if not expTime or expTime <= now then
+            return
+        end
+        local rem = expTime - now
+        local delay = rem
+        if rem > warnSec + 1 then
+            delay = rem - warnSec
+        end
+        if delay >= 0.5 and (not soonestDelay or delay < soonestDelay) then
+            soonestDelay = delay
+        end
+    end
+
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or type(aura) ~= "table" then
+                break
+            end
+            local exp = Fn.Num(aura.expirationTime)
+            if exp and exp > now then
+                consider(exp)
+            end
+        end
+    end
+
+    if type(_G.GetWeaponEnchantInfo) == "function" then
+        local okW, hasMH, mhMs, _, _, hasOH, ohMs = pcall(_G.GetWeaponEnchantInfo)
+        if okW then
+            if not Fn.Hidden(hasMH) and hasMH then
+                local ms = Fn.Num(mhMs)
+                if ms and ms > 0 then
+                    consider(now + (ms / 1000))
+                end
+            end
+            if not Fn.Hidden(hasOH) and hasOH then
+                local ms = Fn.Num(ohMs)
+                if ms and ms > 0 then
+                    consider(now + (ms / 1000))
+                end
+            end
+        end
+    end
+
+    if soonestDelay then
+        expiryTimer = C_Timer.NewTimer(soonestDelay + 0.25, function()
+            expiryTimer = nil
+            Engine.Refresh(false)
+        end)
+    end
+end
+
 function Engine.Compute()
     if State.testMode then
+        CancelExpiryTimer()
         activeList = BuildPreviewList()
         if ns.Display.Render then
             ns.Display.Render(activeList)
         end
+        return activeList
+    end
+
+    -- Preserve last known buff state when combat aura values are secret so
+    -- active reminders never flicker into false "missing buff" alerts mid-fight.
+    if AurasCurrentlySecret() and activeList then
         return activeList
     end
 
@@ -1072,6 +1457,8 @@ function Engine.Compute()
     lastAlertCount = #out
     activeList = out
 
+    ScheduleNextExpiryTimer(db)
+
     if ns.Display.Render then
         ns.Display.Render(activeList)
     end
@@ -1079,10 +1466,13 @@ function Engine.Compute()
 end
 
 local EXTRA_EVENTS = {
+    "GET_ITEM_INFO_RECEIVED",
     "PLAYER_ENTERING_WORLD",
     "PLAYER_DEAD",
     "PLAYER_ALIVE",
     "PLAYER_UNGHOST",
+    "BAG_UPDATE_DELAYED",
+    "PLAYER_LEVEL_UP",
     "UNIT_PET",
     "PET_BAR_UPDATE",
     "READY_CHECK",
@@ -1108,6 +1498,8 @@ function Engine.SyncRuntimeEvents()
     local db = Fn.DB()
     local on = db and db.enabled ~= false
     local core = Fn.Core()
+    if Engine.boundEnabled == on and Engine.boundCore == core and Engine.boundFrame == extraFrame then return end
+    Engine.boundEnabled, Engine.boundCore, Engine.boundFrame = on, core, extraFrame
     if core and type(core.RegisterCallback) == "function" then
         if on then
             local cb = core.Callback or {}
@@ -1136,12 +1528,21 @@ function Engine.SyncRuntimeEvents()
     if extraFrame then
         if on then
             for i = 1, #EXTRA_EVENTS do
-                pcall(extraFrame.RegisterEvent, extraFrame, EXTRA_EVENTS[i])
+                local event = EXTRA_EVENTS[i]
+                if event ~= "BAG_UPDATE_DELAYED" or not (core and core.RegisterCallback and Fn.Service("InventoryCache")) then
+                    pcall(extraFrame.RegisterEvent, extraFrame, event)
+                end
             end
             if extraFrame.RegisterUnitEvent then
                 pcall(extraFrame.RegisterUnitEvent, extraFrame, "UNIT_SPELLCAST_SUCCEEDED", "player")
+                if not (core and core.RegisterCallback and Fn.Service("AuraCache")) then
+                    pcall(extraFrame.RegisterUnitEvent, extraFrame, "UNIT_AURA", "player")
+                end
             else
                 pcall(extraFrame.RegisterEvent, extraFrame, "UNIT_SPELLCAST_SUCCEEDED")
+                if not (core and core.RegisterCallback and Fn.Service("AuraCache")) then
+                    pcall(extraFrame.RegisterEvent, extraFrame, "UNIT_AURA")
+                end
             end
         elseif extraFrame.UnregisterAllEvents then
             extraFrame:UnregisterAllEvents()
@@ -1185,13 +1586,18 @@ function Engine.OnLoaded()
     if not extraFrame then
         extraFrame = CreateFrame("Frame")
         extraFrame:SetScript("OnEvent", function(_, event, unit)
-            if event == "UNIT_SPELLCAST_SUCCEEDED" and unit ~= nil then
+            if (event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_AURA") and unit ~= nil then
                 local u = Fn.Text(unit)
                 if u and u ~= "player" then
                     return
                 end
             end
-            if event == "PLAYER_ENTERING_WORLD" then
+            if event == "GET_ITEM_INFO_RECEIVED" then
+                local id = Fn.Num(unit)
+                if not id or not pendingFood[id] then return end
+                pendingFood[id] = nil
+                foodLevel = nil
+            elseif event == "PLAYER_ENTERING_WORLD" then
                 for k in pairs(snoozed) do
                     snoozed[k] = nil
                 end
