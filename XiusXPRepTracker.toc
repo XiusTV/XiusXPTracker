@@ -3,7 +3,7 @@
 ## IconTexture: Interface\Icons\INV_Misc_Note_02
 ## Notes: HUD card for XP, reputation, farm GPH, session stats, kill streaks, buff reminders, and spell rank upgrades. Type /xxp, /xkill, /xbt, or /xspell
 ## Author: Xius
-## Version: 2.0.2
+## Version: 2.0.3
 ## SavedVariables: XiusXPRepTrackerDB, XiusKillStreakDB, XiusBuffTrackerDB
 ## SavedVariablesPerCharacter: XiusXPRepTrackerCharDB, XiusBuffTrackerCharDB, XiusSpellUpgradeDB
 ## Category: User Interface
