@@ -508,14 +508,14 @@ local function ExpiryThresholdFor(def, auraInfo, db)
     return base
 end
 
-local function ContentVisible(db)
+local function ContentVisible(db, showInCombat)
     if not db.enabled then
         return false
     end
     if _G.UnitIsDeadOrGhost and Fn.Readable(Fn.SafeCall(_G.UnitIsDeadOrGhost, "player"), "boolean") == true then
         return false
     end
-    if db.hideInCombat then
+    if db.hideInCombat and not showInCombat then
         local inCombat = false
         if InCombatLockdown then
             local ok, locked = pcall(InCombatLockdown)
@@ -1261,6 +1261,7 @@ function Engine.PrintDebug()
 end
 
 local computeOut = {}
+local emptyDisplay = {}
 local spellUpgradeState = { count = 0, onClick = nil }
 local SOUND_KIT_KEYS = {
     raidWarning = "RAID_WARNING",
@@ -1295,11 +1296,100 @@ end
 local function AurasCurrentlySecret()
     if C_Secrets and type(C_Secrets.ShouldAurasBeSecret) == "function" then
         local ok, sec = pcall(C_Secrets.ShouldAurasBeSecret)
-        if ok and sec == true then
+        if ok and (Fn.Hidden(sec) or sec == true) then
             return true
         end
     end
     return false
+end
+
+-- nil means the client did not expose enough aura data to decide safely.
+local sealNames = {
+    ["Seal of Fury"] = true, ["Seal of Righteousness"] = true,
+    ["Seal of Wisdom"] = true, ["Seal of Light"] = true,
+    ["Seal of Command"] = true, ["Seal of the Crusader"] = true,
+    ["Seal of Justice"] = true,
+}
+local sealSpellIDs = { 21084, 20166, 20165, 20375, 21082, 20164 }
+local sealCastIDs = {
+    [21084] = true, [20287] = true, [20288] = true, [20289] = true,
+    [20290] = true, [20291] = true, [20292] = true, [20293] = true,
+    [21082] = true, [20162] = true, [20305] = true, [20306] = true,
+    [20307] = true, [20166] = true, [20165] = true, [20375] = true, [20164] = true,
+}
+local sealFallback = { active = false, expires = 0, durations = {}, debug = false, lastCast = "none observed" }
+
+local function SealNow()
+    return GetTime and Fn.Num(Fn.SafeCall(GetTime)) or 0
+end
+
+local function SealOnUpdate()
+    if SealNow() >= sealFallback.expires then
+        sealFallback.active = false
+        extraFrame:SetScript("OnUpdate", nil)
+        Engine.Refresh(true)
+    end
+end
+
+local function SetSealFallback(active, expires)
+    local changed = active ~= sealFallback.active
+    sealFallback.active = active
+    sealFallback.expires = active and expires or 0
+    if changed and extraFrame then
+        extraFrame:SetScript("OnUpdate", active and SealOnUpdate or nil)
+    end
+end
+
+local function MissingSeal()
+    if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return nil end
+    for j = 1, #sealSpellIDs do
+        local name = Fn.SpellName(sealSpellIDs[j])
+        if name then sealNames[name] = true end
+    end
+    local uncertain = false
+    for i = 1, 255 do
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+        if not ok or Fn.Hidden(aura) then return nil end
+        if aura == nil then return not uncertain end
+        if type(aura) ~= "table" then return nil end
+        local name = Fn.Text(aura.name)
+        if not name then
+            local spellID = Fn.Num(aura.spellId)
+            name = spellID and Fn.SpellName(spellID) or nil
+        end
+        if name and (sealNames[name] or name:find("^Seal of ")) then
+            return false, Fn.Num(aura.expirationTime), Fn.Num(aura.duration), name
+        end
+        if not name then uncertain = true end
+    end
+    return nil
+end
+
+local function DescribeSealValue(value)
+    if Fn.Hidden(value) then return "secret=true type=unavailable" end
+    local kind = type(value)
+    if kind == "string" or kind == "number" or kind == "boolean" then
+        return "secret=false type=" .. kind .. " value=" .. tostring(value)
+    end
+    return "secret=false type=" .. kind
+end
+
+function Engine.SealDebug()
+    sealFallback.debug = not sealFallback.debug
+    Fn.Print("Seal debug cast logging " .. (sealFallback.debug and "enabled" or "disabled") .. "; last cast: " .. sealFallback.lastCast)
+    if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
+        Fn.Print("Player aura API unavailable.")
+        return
+    end
+    for i = 1, 255 do
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+        if not ok then Fn.Print("Aura " .. i .. ": read failed"); break end
+        if Fn.Hidden(aura) then Fn.Print("Aura " .. i .. ": secret table"); break end
+        if aura == nil then break end
+        if type(aura) ~= "table" then Fn.Print("Aura " .. i .. ": unexpected type " .. type(aura)); break end
+        Fn.Print("Aura " .. i .. " name: " .. DescribeSealValue(aura.name) .. "; spellId: " .. DescribeSealValue(aura.spellId))
+        Fn.Print("Aura " .. i .. " icon: " .. DescribeSealValue(aura.icon) .. "; expirationTime: " .. DescribeSealValue(aura.expirationTime))
+    end
 end
 
 -- Schedule a SINGLE C_Timer targeting the soonest active buff or MH/OH weapon
@@ -1370,6 +1460,32 @@ local function ScheduleNextExpiryTimer(db)
 end
 
 function Engine.Compute()
+    local sealVisible = Fn.PlayerClass() == "PALADIN" and Fn.DB().trackMissingSeal ~= false
+        and ContentVisible(Fn.DB(), true)
+    if ns.Display.RenderSeal then
+        if sealVisible then
+            local missing, expires, duration, name = MissingSeal()
+            if missing ~= nil then
+                if missing then
+                    SetSealFallback(false)
+                else
+                    local now = SealNow()
+                    if duration and duration > 0 then sealFallback.durations[name] = duration end
+                    if expires and expires > now then
+                        SetSealFallback(true, expires)
+                    elseif not sealFallback.active then
+                        SetSealFallback(true, now + (sealFallback.durations[name] or 30))
+                    end
+                end
+                ns.Display.RenderSeal(missing)
+            else
+                local locked = InCombatLockdown and Fn.Readable(Fn.SafeCall(InCombatLockdown), "boolean")
+                if locked then ns.Display.RenderSeal(not sealFallback.active) end
+            end
+        else
+            ns.Display.RenderSeal(false)
+        end
+    end
     if State.testMode then
         CancelExpiryTimer()
         activeList = BuildPreviewList()
@@ -1382,6 +1498,9 @@ function Engine.Compute()
     -- Preserve last known buff state when combat aura values are secret so
     -- active reminders never flicker into false "missing buff" alerts mid-fight.
     if AurasCurrentlySecret() and activeList then
+        if not ContentVisible(Fn.DB()) and ns.Display.Render then
+            ns.Display.Render(emptyDisplay)
+        end
         return activeList
     end
 
@@ -1468,6 +1587,8 @@ end
 local EXTRA_EVENTS = {
     "GET_ITEM_INFO_RECEIVED",
     "PLAYER_ENTERING_WORLD",
+    "PLAYER_REGEN_DISABLED",
+    "PLAYER_REGEN_ENABLED",
     "PLAYER_DEAD",
     "PLAYER_ALIVE",
     "PLAYER_UNGHOST",
@@ -1535,12 +1656,12 @@ function Engine.SyncRuntimeEvents()
             end
             if extraFrame.RegisterUnitEvent then
                 pcall(extraFrame.RegisterUnitEvent, extraFrame, "UNIT_SPELLCAST_SUCCEEDED", "player")
-                if not (core and core.RegisterCallback and Fn.Service("AuraCache")) then
+                if Fn.PlayerClass() == "PALADIN" or not (core and core.RegisterCallback and Fn.Service("AuraCache")) then
                     pcall(extraFrame.RegisterUnitEvent, extraFrame, "UNIT_AURA", "player")
                 end
             else
                 pcall(extraFrame.RegisterEvent, extraFrame, "UNIT_SPELLCAST_SUCCEEDED")
-                if not (core and core.RegisterCallback and Fn.Service("AuraCache")) then
+                if Fn.PlayerClass() == "PALADIN" or not (core and core.RegisterCallback and Fn.Service("AuraCache")) then
                     pcall(extraFrame.RegisterEvent, extraFrame, "UNIT_AURA")
                 end
             end
@@ -1585,12 +1706,30 @@ end
 function Engine.OnLoaded()
     if not extraFrame then
         extraFrame = CreateFrame("Frame")
-        extraFrame:SetScript("OnEvent", function(_, event, unit)
-            if (event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_AURA") and unit ~= nil then
+        extraFrame:SetScript("OnEvent", function(_, event, unit, castGUID, rawSpellID)
+            if event == "UNIT_AURA" then
+                if Fn.Text(unit) ~= "player" then return end
+            elseif event == "UNIT_SPELLCAST_SUCCEEDED" and unit ~= nil then
                 local u = Fn.Text(unit)
-                if u and u ~= "player" then
+                if u ~= "player" then
                     return
                 end
+            end
+            if event == "UNIT_SPELLCAST_SUCCEEDED" then
+                local spellID = Fn.Num(rawSpellID)
+                local locked = InCombatLockdown and Fn.Readable(Fn.SafeCall(InCombatLockdown), "boolean")
+                sealFallback.lastCast = "combat=" .. tostring(locked == true) .. " spellId: " .. DescribeSealValue(rawSpellID)
+                if sealFallback.debug then Fn.Print("Player cast " .. sealFallback.lastCast) end
+                if Fn.PlayerClass() == "PALADIN" and spellID then
+                    local name = Fn.SpellName(spellID)
+                    if sealCastIDs[spellID] or (name and (sealNames[name] or name:find("^Seal of "))) then
+                        SetSealFallback(true, SealNow() + (name and sealFallback.durations[name] or 30))
+                        if ns.Display.RenderSeal and Fn.DB().trackMissingSeal ~= false and ContentVisible(Fn.DB(), true) then
+                            ns.Display.RenderSeal(false)
+                        end
+                    end
+                end
+                return
             end
             if event == "GET_ITEM_INFO_RECEIVED" then
                 local id = Fn.Num(unit)
@@ -1601,7 +1740,16 @@ function Engine.OnLoaded()
                 for k in pairs(snoozed) do
                     snoozed[k] = nil
                 end
+                Engine.Refresh(true)
+                return
+            elseif event == "UNIT_AURA" or event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+                if event == "PLAYER_REGEN_ENABLED" and ns.Display.OnLeaveCombat then
+                    ns.Display.OnLeaveCombat()
+                end
+                Engine.Refresh(true)
+                return
             elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+                if event ~= "PLAYER_ALIVE" then SetSealFallback(false) end
                 Engine.Refresh(true)
                 return
             elseif event == "READY_CHECK" then
@@ -1612,5 +1760,6 @@ function Engine.OnLoaded()
             Engine.Refresh(false)
         end)
     end
+    if sealFallback.active then extraFrame:SetScript("OnUpdate", SealOnUpdate) end
     Engine.SyncRuntimeEvents()
 end

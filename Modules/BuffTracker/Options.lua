@@ -139,6 +139,7 @@ end
 
 local function AddClassPreferences(api, classToken, char)
     if classToken == "PALADIN" then
+        api:AddCheckbox("Track Missing Seal in Combat", function() return Fn.DB().trackMissingSeal ~= false end, function(v) Fn.DB().trackMissingSeal = v and true or false; Fn.Refresh() end)
         api:AddDropdown("Preferred Blessing", BLESSING_ITEMS, function() return char.preferredBlessing or "might" end, function(v) char.preferredBlessing = v; Fn.Refresh() end)
         api:AddDropdown("Preferred Aura", AURA_ITEMS, function() return char.preferredPaladinAura or "devotion" end, function(v) char.preferredPaladinAura = v; Fn.Refresh() end)
     elseif classToken == "SHAMAN" then

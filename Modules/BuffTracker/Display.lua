@@ -42,6 +42,36 @@ local buttons = {}
 local pendingList = nil
 local countdownFrame
 local countdownAcc = 0
+local sealFrame
+local sealMissing = false
+local sealSlot = 0
+
+function Display.RenderSeal(missing)
+    if missing ~= nil then sealMissing = missing end
+    if not sealFrame then return end
+    local db = Fn.DB()
+    local size = Fn.Num(db.iconSize) or 42
+    local gap = Fn.Num(db.spacing) or 6
+    local perRow = max(1, Fn.Num(db.maxPerRow) or 8)
+    local vertical = db.layout == "VERTICAL"
+    local col = vertical and 0 or (sealSlot % perRow)
+    local row = vertical and sealSlot or floor(sealSlot / perRow)
+    -- The anchor has secure button children. Position the independent visual
+    -- before lockdown so combat updates only touch its non-secure appearance.
+    if not InLockdown() then
+        sealFrame:ClearAllPoints()
+        sealFrame:SetPoint("TOPLEFT", anchor, "TOPLEFT", col * (size + gap), -row * (size + (db.showLabels and 14 or 0) + gap))
+        sealFrame:SetSize(size, size)
+    end
+    sealFrame:SetAlpha(max(0.25, min(1, (Fn.Num(db.iconAlpha) or 100) / 100)))
+    local icon
+    if C_Spell and C_Spell.GetSpellTexture then
+        icon = Fn.Num(Fn.SafeCall(C_Spell.GetSpellTexture, "Seal of Fury"))
+    end
+    sealFrame.icon:SetTexture(icon or Fn.SpellIcon(21084) or 135924)
+    sealFrame.label:SetShown(db.showLabels ~= false)
+    sealFrame:SetShown(sealMissing)
+end
 
 local FRAME_ATLAS = "UI-HUD-ActionBar-IconFrame"
 local MASK_ATLAS = "UI-HUD-ActionBar-IconFrame-Mask"
@@ -703,6 +733,8 @@ function Display.Render(list)
     pendingList = nil
 
     local count = type(list) == "table" and #list or 0
+    sealSlot = count
+    Display.RenderSeal(nil)
     local size = Fn.Num(db.iconSize) or 42
     local gap = Fn.Num(db.spacing) or 6
     local perRow = max(1, Fn.Num(db.maxPerRow) or 8)
@@ -847,6 +879,18 @@ function Display.OnLoaded()
         self:StopMovingOrSizing()
         SavePosition()
     end)
+
+    -- A separate, non-secure child of UIParent can update during lockdown.
+    sealFrame = CreateFrame("Frame", nil, UIParent)
+    sealFrame:SetFrameStrata(anchor:GetFrameStrata())
+    sealFrame.icon = sealFrame:CreateTexture(nil, "ARTWORK")
+    sealFrame.icon:SetAllPoints()
+    sealFrame.label = sealFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sealFrame.label:SetPoint("TOP", sealFrame, "BOTTOM", 0, -3)
+    sealFrame.label:SetText("SEAL")
+    sealFrame.label:SetShadowOffset(1, -1)
+    sealFrame:Hide()
+    Display.RenderSeal(nil)
 
     moverPlate = CreateFrame("Frame", nil, anchor)
     moverPlate:SetPoint("TOPLEFT", anchor, "TOPLEFT", -6, 18)

@@ -45,6 +45,7 @@ Const.DEFAULTS = {
     rightClickSnooze = true,
     showSpellUpgrade = true,
     hideInCombat = false,
+    trackMissingSeal = true,
     showInRested = true,
     showInOpenWorld = true,
     showInDungeon = true,
@@ -460,6 +461,11 @@ end
 SLASH_XIUSBUFFTRACKER1 = "/xbt"
 SLASH_XIUSBUFFTRACKER2 = "/xbuff"
 SlashCmdList.XIUSBUFFTRACKER = SlashHandler
+
+SLASH_XIUSBTSEALDEBUG1 = "/xbtsealdebug"
+SlashCmdList.XIUSBTSEALDEBUG = function()
+    if ns.Engine.SealDebug then ns.Engine.SealDebug() end
+end
 
 ---------------------------------------------------------------------------
 -- Lifecycle

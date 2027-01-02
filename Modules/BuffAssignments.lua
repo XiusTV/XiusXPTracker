@@ -734,12 +734,41 @@ end
 -- Unit Aura Scanning (Other-Paladin & Duration Aware)
 ---------------------------------------------------------------------------
 
+local function EnsureBlessingNameIndex()
+    for bKey, bDef in pairs(BA.BLESSINGS) do
+        if bDef.label then
+            BA.BLESSING_FAMILY_BY_NAME[bDef.label] = bKey
+            BA.BLESSING_FAMILY_BY_NAME["Greater " .. bDef.label] = bKey
+        end
+        for spellID in pairs(bDef.auras) do
+            local nm = BA.SpellName(spellID)
+            if nm and nm ~= "" then
+                BA.BLESSING_FAMILY_BY_NAME[nm] = bKey
+            end
+        end
+    end
+end
+
 local evaluated, evaluation = {}, 0
+local function InvalidateUnitEval(unit)
+    if unit then
+        evaluated[unit] = nil
+    else
+        for k in pairs(evaluated) do
+            evaluated[k] = nil
+        end
+    end
+end
+
 local function ScanUnitBuffs(unit)
     local result = evaluated[unit]
     if result and result.evaluation == evaluation then return result end
-    local snap = State.auraCache and State.auraCache:GetUnitSnapshot(unit)
-    local list = (snap and type(snap.auras) == "table" and #snap.auras > 0) and snap.auras or nil
+    local hasDirectAPI = (C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function")
+    local list = nil
+    if not hasDirectAPI and State.auraCache and State.auraCache.GetUnitSnapshot then
+        local snap = State.auraCache:GetUnitSnapshot(unit)
+        list = (snap and type(snap.auras) == "table" and #snap.auras > 0) and snap.auras or nil
+    end
     if not result then
         result = { bySpell = {}, byName = {}, blessings = {}, pool = {}, restricted = false }
         evaluated[unit] = result
@@ -757,7 +786,7 @@ local function ScanUnitBuffs(unit)
         end
     end
 
-    if not list and not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
+    if not list and not hasDirectAPI then
         return result
     end
     local now = GetTime and GetTime() or 0
@@ -781,6 +810,7 @@ local function ScanUnitBuffs(unit)
             local rem = (exp > 0) and max(0, exp - now) or 3600
             local src = SafeStr(aura.sourceUnit)
             local isMine = (src == "player")
+            local isOther = (src ~= nil and src ~= "" and src ~= "player")
             if sid then
                 result.bySpell[sid] = rem
             end
@@ -792,9 +822,12 @@ local function ScanUnitBuffs(unit)
             end
             local fam = (sid and BA.ALL_BLESSING_FAMILY[sid]) or (aName and BA.BLESSING_FAMILY_BY_NAME[aName]) or nil
             if fam then
-                local entry = result.pool[fam] or {}
-                entry.rem, entry.sourceUnit, entry.isMine, entry.spellID = rem, src, isMine, sid
-                result.pool[fam], result.blessings[fam] = entry, entry
+                local prev = result.blessings[fam]
+                if not prev or rem >= (prev.rem or 0) then
+                    local entry = result.pool[fam] or {}
+                    entry.rem, entry.sourceUnit, entry.isMine, entry.isOther, entry.spellID = rem, src, isMine, isOther, sid
+                    result.pool[fam], result.blessings[fam] = entry, entry
+                end
             end
         end
     end
@@ -1274,7 +1307,7 @@ local function EffectiveBlessingForMember(caster, member, campSkip, activeBlessi
     if clsAssign and clsAssign ~= "none" then
         if not (campSkip[clsAssign]) then
             local existing = activeBlessings and activeBlessings[clsAssign]
-            if not existing or existing.isMine or db.forceOverwrite then
+            if not existing or not existing.isOther or db.forceOverwrite then
                 return clsAssign, false
             end
         end
@@ -1287,7 +1320,7 @@ local function EffectiveBlessingForMember(caster, member, campSkip, activeBlessi
             local bDef = BA.BLESSINGS[bKey]
             if bDef and BA.PickRankForLevel(bDef.single, member.level) then
                 local existing = activeBlessings and activeBlessings[bKey]
-                if not existing or existing.isMine or db.forceOverwrite then
+                if not existing or not existing.isOther or db.forceOverwrite then
                     return bKey, false
                 end
             end
@@ -1345,12 +1378,13 @@ local function PickPaladinSelfAction(db, myBuffs)
             end
         end
     end
-    if db.autoRighteousFury and BA.SpellKnown(BA.RIGHTEOUS_FURY_SPELL) then
-        local rem = myBuffs.bySpell[BA.RIGHTEOUS_FURY_SPELL]
+    if (db.autoRighteousFury or State.sawSelfRF) and BA.SpellKnown(BA.RIGHTEOUS_FURY_SPELL) then
+        local rfName = BA.SpellName(BA.RIGHTEOUS_FURY_SPELL) or "Righteous Fury"
+        local rem = myBuffs.bySpell[BA.RIGHTEOUS_FURY_SPELL] or myBuffs.byName[rfName]
         if not rem or rem < (db.refreshThreshold or 60) then
             return {
                 spellID = BA.RIGHTEOUS_FURY_SPELL,
-                spellName = BA.SpellName(BA.RIGHTEOUS_FURY_SPELL) or "Righteous Fury",
+                spellName = rfName,
                 unit = "player",
                 label = "Righteous Fury",
                 reason = rem and "Expiring Self" or "Missing Self",
@@ -1575,6 +1609,90 @@ local function SetCandidate(role, id, name, member, short, icon, reason)
     return row
 end
 
+function BA.IsUnitInRange(unit, spellID)
+    if not unit or unit == "player" then
+        return true
+    end
+    if SafeCall(_G.UnitExists, unit) ~= true then
+        return false
+    end
+    if SafeCall(_G.UnitIsConnected, unit) == false then
+        return false
+    end
+    if SafeCall(_G.UnitIsDeadOrGhost, unit) == true then
+        return false
+    end
+    local visible = nil
+    if type(_G.UnitIsVisible) == "function" then
+        local okV, vis = pcall(_G.UnitIsVisible, unit)
+        if okV and not IsHidden(vis) and type(vis) == "boolean" then
+            visible = vis
+            if vis == false then
+                return false
+            end
+        end
+    end
+    if spellID then
+        if C_Spell and type(C_Spell.IsSpellInRange) == "function" then
+            local okR, inR = pcall(C_Spell.IsSpellInRange, spellID, unit)
+            if okR and not IsHidden(inR) then
+                if inR == true or inR == 1 then
+                    return true
+                elseif inR == false or inR == 0 then
+                    return false
+                end
+            end
+        end
+        if type(_G.IsSpellInRange) == "function" then
+            local sName = BA.SpellName(spellID)
+            if sName then
+                local okR, inR = pcall(_G.IsSpellInRange, sName, unit)
+                if okR and not IsHidden(inR) then
+                    if inR == 1 or inR == true then
+                        return true
+                    elseif inR == 0 or inR == false then
+                        return false
+                    end
+                end
+            end
+        end
+    end
+    if type(_G.UnitInRange) == "function" then
+        local okU, inR, checked = pcall(_G.UnitInRange, unit)
+        if okU and canaccessvalue(inR) and canaccessvalue(checked) and not IsHidden(inR) and not IsHidden(checked) then
+            if checked == true or checked == nil then
+                return inR == true
+            end
+            if checked == false then
+                return visible == true
+            end
+        end
+    end
+    return visible ~= false
+end
+
+function BA.CheckRangeChanges()
+    local roster = State.roster
+    if type(roster) ~= "table" or #roster <= 1 then
+        return false
+    end
+    local changed = false
+    for i = 1, #roster do
+        local m = roster[i]
+        if m and m.unit and m.unit ~= "player" and m.online and not m.dead then
+            local nowInRange = BA.IsUnitInRange(m.unit, m.castSpellID)
+            if m.inRange ~= nowInRange then
+                m.inRange = nowInRange
+                changed = true
+            end
+        end
+    end
+    if changed then
+        BA.Evaluate()
+    end
+    return changed
+end
+
 function BA.Evaluate()
     local db = BA.DB()
     evaluation = evaluation + 1
@@ -1608,6 +1726,7 @@ function BA.Evaluate()
     local missingCand = nil
     local expiringCand = nil
     local targetCand = nil
+    local hasOutOfRangeNeed = false
     local myBuffs = ScanUnitBuffs("player")
 
     local friendlyTargetName
@@ -1639,7 +1758,14 @@ function BA.Evaluate()
         else
             State.selfAura = nil
         end
-        State.selfRFRem = myBuffs.bySpell[BA.RIGHTEOUS_FURY_SPELL]
+        local rfKnown = BA.SpellKnown(BA.RIGHTEOUS_FURY_SPELL)
+        local rfName = BA.SpellName(BA.RIGHTEOUS_FURY_SPELL) or "Righteous Fury"
+        State.selfRFKnown = rfKnown and true or false
+        State.selfRFSpellName = rfKnown and rfName or nil
+        State.selfRFRem = myBuffs.bySpell[BA.RIGHTEOUS_FURY_SPELL] or myBuffs.byName[rfName]
+        if State.selfRFRem then
+            State.sawSelfRF = true
+        end
         State.selfBlessRem = nil
         for _, bInfo in pairs(myBuffs.blessings) do
             if bInfo and bInfo.rem and (not State.selfBlessRem or bInfo.rem < State.selfBlessRem) then
@@ -1655,6 +1781,9 @@ function BA.Evaluate()
                 local missingCount = 0
                 local unknownCount = 0
                 local total = 0
+                local inRangeTotal = 0
+                local needCount = 0
+                local inRangeNeedCount = 0
                 local minRem = nil
                 local state = (aDef and "ok") or "none"
                 local classCastSpell = nil
@@ -1662,8 +1791,8 @@ function BA.Evaluate()
                 local bestOkRem = nil
                 local bestOkSpell = nil
                 local bestOkUnit = nil
-                local firstEligibleUnit = nil
-                local firstEligibleLevel = 60
+                local firstInRangeUnit = nil
+                local firstInRangeLevel = 60
                 local lists = EvalLists(cls)
                 local missingList, expiringList = lists.missing, lists.expiring
 
@@ -1674,26 +1803,34 @@ function BA.Evaluate()
                     m.effRem = nil
                     m.effState = "none"
                     m.singleSpellName = nil
+                    m.castSpellID = nil
                     if m.online and not m.dead then
                         total = total + 1
-                        if not firstEligibleUnit then
-                            firstEligibleUnit = m.unit
-                            firstEligibleLevel = m.level or 60
-                        end
                         local buffs = (m.unit == "player") and myBuffs or ScanUnitBuffs(m.unit)
                         local memberCampSkip = GetUnitCampSkip(m.unit)
 
                         local wantKey = EffectiveBlessingForMember(myName, m, memberCampSkip, buffs.blessings)
                         local bDef = (wantKey and wantKey ~= "none") and BA.BLESSINGS[wantKey] or nil
+                        local singleSid = bDef and BA.PickRankForLevel(bDef.single, m.level) or nil
+                        local useSingle = bDef and ShouldUseSingleForClass(myName, members, wantKey) or true
+                        local castSid = (bDef and not useSingle and BA.PickGreaterSpell(bDef.greater)) or singleSid
+                        local inRange = BA.IsUnitInRange(m.unit, castSid or singleSid)
+                        m.inRange = inRange
+                        m.castSpellID = castSid or singleSid
+                        if inRange then
+                            inRangeTotal = inRangeTotal + 1
+                            if not firstInRangeUnit then
+                                firstInRangeUnit = m.unit
+                                firstInRangeLevel = m.level or 60
+                            end
+                        end
+
                         if wantKey and bDef then
-                            local singleSid = BA.PickRankForLevel(bDef.single, m.level)
                             m.effKey = wantKey
                             m.effIcon = bDef.icon
                             m.singleSpellName = singleSid and (BA.SpellName(singleSid) or bDef.label) or nil
 
                             local active = buffs.blessings[wantKey]
-                            local useSingle = ShouldUseSingleForClass(myName, members, wantKey)
-                            local castSid = (not useSingle and BA.PickGreaterSpell(bDef.greater)) or singleSid
                             local castName = castSid and (BA.SpellName(castSid) or bDef.label) or nil
 
                             if not active then
@@ -1703,25 +1840,31 @@ function BA.Evaluate()
                                     if state == "ok" then
                                         state = "unknown"
                                     end
-                                    if castName and not bestOkSpell then
+                                    if inRange and castName and not bestOkSpell then
                                         bestOkSpell = castName
                                         bestOkUnit = m.unit
                                     end
                                 else
                                     missingCount = missingCount + 1
+                                    needCount = needCount + 1
                                     AddBuffResult(missingList, lists.missingPool, m)
                                     state = "missing"
                                     m.effState = "missing"
-                                    if castName and not classCastSpell then
-                                        classCastSpell = castName
-                                        classCastUnit = m.unit
-                                    end
-                                    if castSid then
-                                        if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
-                                            targetCand = SetCandidate("target", castSid, castName, m, bDef.short, bDef.icon, "Missing")
-                                        elseif not missingCand then
-                                            missingCand = SetCandidate("missing", castSid, castName, m, bDef.short, bDef.icon, "Missing")
+                                    if inRange then
+                                        inRangeNeedCount = inRangeNeedCount + 1
+                                        if castName and not classCastSpell then
+                                            classCastSpell = castName
+                                            classCastUnit = m.unit
                                         end
+                                        if castSid then
+                                            if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
+                                                targetCand = SetCandidate("target", castSid, castName, m, bDef.short, bDef.icon, "Missing")
+                                            elseif not missingCand then
+                                                missingCand = SetCandidate("missing", castSid, castName, m, bDef.short, bDef.icon, "Missing")
+                                            end
+                                        end
+                                    else
+                                        hasOutOfRangeNeed = true
                                     end
                                 end
                             else
@@ -1730,21 +1873,27 @@ function BA.Evaluate()
                                     minRem = active.rem
                                 end
                                 if active.rem < threshold then
+                                    needCount = needCount + 1
                                     AddBuffResult(expiringList, lists.expiringPool, m, active.rem)
                                     m.effState = "expiring"
                                     if state ~= "missing" then
                                         state = "expiring"
                                     end
-                                    if castName and not classCastSpell then
-                                        classCastSpell = castName
-                                        classCastUnit = m.unit
-                                    end
-                                    if castSid and not expiringCand then
-                                        expiringCand = SetCandidate("expiring", castSid, castName, m, bDef.short, bDef.icon, "Expiring")
+                                    if inRange then
+                                        inRangeNeedCount = inRangeNeedCount + 1
+                                        if castName and not classCastSpell then
+                                            classCastSpell = castName
+                                            classCastUnit = m.unit
+                                        end
+                                        if castSid and not expiringCand then
+                                            expiringCand = SetCandidate("expiring", castSid, castName, m, bDef.short, bDef.icon, "Expiring")
+                                        end
+                                    else
+                                        hasOutOfRangeNeed = true
                                     end
                                 else
                                     m.effState = "ok"
-                                    if castName and (not bestOkSpell or (active.rem and (not bestOkRem or active.rem < bestOkRem))) then
+                                    if inRange and castName and (not bestOkSpell or (active.rem and (not bestOkRem or active.rem < bestOkRem))) then
                                         bestOkRem = active.rem
                                         bestOkSpell = castName
                                         bestOkUnit = m.unit
@@ -1755,17 +1904,18 @@ function BA.Evaluate()
                     end
                 end
 
-                if not classCastSpell then
+                local outOfRange = (needCount > 0 and inRangeNeedCount == 0) or (total > 0 and inRangeTotal == 0)
+                if not classCastSpell and not outOfRange then
                     if bestOkSpell and bestOkUnit then
                         classCastSpell = bestOkSpell
                         classCastUnit = bestOkUnit
-                    elseif aDef and firstEligibleUnit then
+                    elseif aDef and firstInRangeUnit then
                         local useSingle = ShouldUseSingleForClass(myName, members, assigned)
                         local fallbackSid = (not useSingle and BA.PickGreaterSpell(aDef.greater))
-                            or BA.PickRankForLevel(aDef.single, firstEligibleLevel)
+                            or BA.PickRankForLevel(aDef.single, firstInRangeLevel)
                         if fallbackSid then
                             classCastSpell = BA.SpellName(fallbackSid) or aDef.label
-                            classCastUnit = firstEligibleUnit
+                            classCastUnit = firstInRangeUnit
                         end
                     end
                 end
@@ -1783,6 +1933,9 @@ function BA.Evaluate()
                     missing = missingCount,
                     unknown = unknownCount,
                     total = total,
+                    inRangeTotal = inRangeTotal,
+                    inRangeNeed = inRangeNeedCount,
+                    outOfRange = outOfRange,
                     minRem = minRem,
                     state = state,
                     castSpellName = classCastSpell,
@@ -1807,6 +1960,9 @@ function BA.Evaluate()
             local missingCount = 0
             local unknownCount = 0
             local total = 0
+            local inRangeTotal = 0
+            local needCount = 0
+            local inRangeNeedCount = 0
             local minRem = nil
             local state = "ok"
             local lists = EvalLists(buffKey)
@@ -1824,6 +1980,13 @@ function BA.Evaluate()
                 end
                 if eligible then
                     total = total + 1
+                    local checkSid = BA.PickRankForLevel(def.single, m.level)
+                    local inRange = BA.IsUnitInRange(m.unit, checkSid)
+                    m.inRange = inRange
+                    m.castSpellID = checkSid
+                    if inRange then
+                        inRangeTotal = inRangeTotal + 1
+                    end
                     local buffs = (m.unit == "player") and myBuffs or ScanUnitBuffs(m.unit)
                     local foundRem = nil
                     for sid in pairs(def.auras) do
@@ -1841,28 +2004,33 @@ function BA.Evaluate()
                             if state == "ok" then
                                 state = "unknown"
                             end
-                            local sid = BA.PickRankForLevel(def.single, m.level)
-                            if sid and not bestOkSpell then
-                                bestOkSpell = BA.SpellName(sid) or def.label
+                            if inRange and checkSid and not bestOkSpell then
+                                bestOkSpell = BA.SpellName(checkSid) or def.label
                                 bestOkUnit = m.unit
                             end
                         else
                             missingCount = missingCount + 1
+                            needCount = needCount + 1
                             AddBuffResult(missingList, lists.missingPool, m)
                             state = "missing"
-                            local sid = (missingCount >= (db.greaterMinTargets or 2) and BA.PickGreaterSpell(def.greater))
-                                or BA.PickRankForLevel(def.single, m.level)
-                            if sid then
-                                local sname = BA.SpellName(sid) or def.label
-                                if not castSpell then
-                                    castSpell = sname
-                                    castUnit = m.unit
+                            if inRange then
+                                inRangeNeedCount = inRangeNeedCount + 1
+                                local sid = (missingCount >= (db.greaterMinTargets or 2) and BA.PickGreaterSpell(def.greater))
+                                    or checkSid
+                                if sid then
+                                    local sname = BA.SpellName(sid) or def.label
+                                    if not castSpell then
+                                        castSpell = sname
+                                        castUnit = m.unit
+                                    end
+                                    if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
+                                        targetCand = SetCandidate("target", sid, sname, m, def.short, def.icon, "Missing")
+                                    elseif not missingCand then
+                                        missingCand = SetCandidate("missing", sid, sname, m, def.short, def.icon, "Missing")
+                                    end
                                 end
-                                if friendlyTargetName and m.name == friendlyTargetName and not targetCand then
-                                    targetCand = SetCandidate("target", sid, sname, m, def.short, def.icon, "Missing")
-                                elseif not missingCand then
-                                    missingCand = SetCandidate("missing", sid, sname, m, def.short, def.icon, "Missing")
-                                end
+                            else
+                                hasOutOfRangeNeed = true
                             end
                         end
                     else
@@ -1870,25 +2038,30 @@ function BA.Evaluate()
                             minRem = foundRem
                         end
                         if foundRem < threshold then
+                            needCount = needCount + 1
                             AddBuffResult(expiringList, lists.expiringPool, m, foundRem)
                             if state ~= "missing" then
                                 state = "expiring"
                             end
-                            local sid = BA.PickRankForLevel(def.single, m.level)
-                            if sid then
-                                local sname = BA.SpellName(sid) or def.label
-                                if not castSpell then
-                                    castSpell = sname
-                                    castUnit = m.unit
+                            if inRange then
+                                inRangeNeedCount = inRangeNeedCount + 1
+                                if checkSid then
+                                    local sname = BA.SpellName(checkSid) or def.label
+                                    if not castSpell then
+                                        castSpell = sname
+                                        castUnit = m.unit
+                                    end
+                                    if not expiringCand then
+                                        expiringCand = SetCandidate("expiring", checkSid, sname, m, def.short, def.icon, "Expiring")
+                                    end
                                 end
-                                if not expiringCand then
-                                    expiringCand = SetCandidate("expiring", sid, sname, m, def.short, def.icon, "Expiring")
-                                end
+                            else
+                                hasOutOfRangeNeed = true
                             end
                         else
                             local sid = (total >= (db.greaterMinTargets or 2) and BA.PickGreaterSpell(def.greater))
-                                or BA.PickRankForLevel(def.single, m.level)
-                            if sid and (not bestOkSpell or foundRem < bestOkRem) then
+                                or checkSid
+                            if inRange and sid and (not bestOkSpell or foundRem < bestOkRem) then
                                 bestOkRem = foundRem
                                 bestOkSpell = BA.SpellName(sid) or def.label
                                 bestOkUnit = m.unit
@@ -1897,7 +2070,8 @@ function BA.Evaluate()
                     end
                 end
             end
-            if not castSpell and bestOkSpell and bestOkUnit then
+            local outOfRange = (needCount > 0 and inRangeNeedCount == 0) or (total > 0 and inRangeTotal == 0)
+            if not castSpell and not outOfRange and bestOkSpell and bestOkUnit then
                 castSpell = bestOkSpell
                 castUnit = bestOkUnit
             end
@@ -1911,6 +2085,9 @@ function BA.Evaluate()
                 missing = missingCount,
                 unknown = unknownCount,
                 total = total,
+                inRangeTotal = inRangeTotal,
+                inRangeNeed = inRangeNeedCount,
+                outOfRange = outOfRange,
                 minRem = minRem,
                 state = state,
                 icon = def.icon,
@@ -1925,14 +2102,16 @@ function BA.Evaluate()
     end
 
     -- Priority order: Optional Self-First -> Friendly Target -> Missing -> Expiring -> Social
+    -- Never fall back to rebuffing "player" when other unbuffed group members are out of range.
     local selfCand = (db.selfFirst ~= false and myClass == "PALADIN") and PickPaladinSelfAction(db, myBuffs) or nil
     State.summary = summary
+    State.hasOutOfRangeNeed = hasOutOfRangeNeed
     State.nextAction = selfCand
         or targetCand
         or missingCand
         or expiringCand
         or PickSocialTargetAction(db, myClass)
-    State.smartClickAction = State.nextAction or PickRefreshFallbackAction(db, myClass, myBuffs, summary)
+    State.smartClickAction = State.nextAction
 
     if BA.UI and BA.UI.Refresh then
         BA.UI.Refresh()
@@ -2252,6 +2431,7 @@ evFrame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
         end
     elseif event == "PLAYER_LOGIN" then
         RegisterSyncPrefixes()
+        EnsureBlessingNameIndex()
         BA.RefreshRoster()
         if BA.UI and BA.UI.Init then
             BA.UI.Init()
@@ -2291,11 +2471,14 @@ evFrame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
     elseif event == "UNIT_AURA" then
         local u = SafeStr(arg1)
         if u and (u == "player" or u == "target" or find(u, "^party") or find(u, "^raid")) then
-            QueueEvaluate(u == "player")
+            InvalidateUnitEval(u)
+            BA.Evaluate()
         end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local u = SafeStr(arg1)
         if u == "player" then
+            InvalidateUnitEval(nil)
+            BA.Evaluate()
             QueueEvaluate(true)
         end
     elseif event == "PLAYER_TARGET_CHANGED" then
@@ -2304,6 +2487,7 @@ evFrame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
         if BA.UI and BA.UI.FlushPending then
             BA.UI.FlushPending()
         end
-        QueueEvaluate()
+        InvalidateUnitEval(nil)
+        BA.Evaluate()
     end
 end)

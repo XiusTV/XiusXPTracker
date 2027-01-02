@@ -39,9 +39,12 @@ local STATUS_STYLE = {
     ok       = { bg = { 0.086, 0.141, 0.094, 0.92 }, bd = { 0.180, 0.490, 0.196, 0.95 }, tx = { 0.42, 0.88, 0.45 } },
     expiring = { bg = { 0.149, 0.129, 0.071, 0.92 }, bd = { 0.831, 0.627, 0.090, 0.95 }, tx = { 1.00, 0.84, 0.31 } },
     unknown  = { bg = { 0.118, 0.110, 0.078, 0.90 }, bd = { 0.640, 0.540, 0.240, 0.92 }, tx = { 0.92, 0.82, 0.45 } },
+    oor      = { bg = { 0.075, 0.075, 0.082, 0.85 }, bd = { 0.360, 0.360, 0.390, 0.80 }, tx = { 0.58, 0.58, 0.62 } },
     missing  = { bg = { 0.149, 0.071, 0.071, 0.92 }, bd = { 0.718, 0.110, 0.110, 0.95 }, tx = { 1.00, 0.42, 0.42 } },
     none     = { bg = { 0.075, 0.065, 0.060, 0.88 }, bd = { 0.420, 0.330, 0.170, 0.88 }, tx = { 0.72, 0.66, 0.56 } },
 }
+local OOR_ALPHA = 0.48
+local RANGE_POLL_INTERVAL = 0.35
 
 local BRONZE_BORDER = { 0.72, 0.56, 0.28, 0.95 }
 local BRONZE_DIVIDER = { 0.45, 0.35, 0.16, 0.85 }
@@ -82,6 +85,7 @@ local popoutFrame
 local popBtns = {}
 local popCloseTimer = 0
 local popActiveClass = nil
+local popAnchorBtn = nil
 local gridFrame
 local gridRows = {}
 local moverRegistered = false
@@ -666,6 +670,7 @@ end
 
 local function HidePopout()
     popActiveClass = nil
+    popAnchorBtn = nil
     if BA.InLockdown() then
         pendingCombatRefresh = true
     elseif popoutFrame then
@@ -819,6 +824,78 @@ local function AcquirePopBtn(index)
     return btn
 end
 
+local function RefreshPopoutRows(anchorBtn, classToken, locked)
+    local members = State.byClass[classToken]
+    if not members or #members == 0 then
+        if not locked then
+            HidePopout()
+        end
+        return false
+    end
+    local pf = EnsurePopout()
+    local meta = BA.CLASS_META[classToken]
+    local hex = (meta and meta.hex) or "FFFFFF"
+
+    for i = 1, #members do
+        local m = members[i]
+        local btn = locked and popBtns[i] or AcquirePopBtn(i)
+        if btn then
+            btn._member = m
+            btn._anchorBtn = anchorBtn
+            if not locked then
+                btn:ClearAllPoints()
+                btn:SetPoint("TOPLEFT", pf, "TOPLEFT", POP_PAD, -(POP_PAD + (i - 1) * (POP_H + ROW_GAP)))
+            end
+
+            local st = ApplyStatusStyle(btn, m.effState or "none")
+            btn.icon:SetTexture(m.effIcon or 135995)
+            btn.icon:SetAlpha(m.effIcon and 1 or 0.35)
+            if m.effRem then
+                btn.timerFS:SetText(FormatClock(m.effRem))
+                btn.timerFS:SetTextColor(st.tx[1], st.tx[2], st.tx[3])
+            elseif m.effState == "unknown" then
+                btn.timerFS:SetText("?")
+                btn.timerFS:SetTextColor(st.tx[1], st.tx[2], st.tx[3])
+            elseif m.effState == "missing" then
+                btn.timerFS:SetText("--:--")
+                btn.timerFS:SetTextColor(1, 0.42, 0.42)
+            else
+                btn.timerFS:SetText("")
+            end
+            btn.nameFS:SetText("|cff" .. hex .. m.name .. "|r")
+            btn.shield:SetShown(m.isTank == true)
+
+            local inRange = (m.inRange ~= false)
+            btn.rangeFS:SetText(inRange and "R" or "")
+
+            if not locked then
+                if m.singleSpellName then
+                    btn:SetAttribute("type", "spell")
+                    btn:SetAttribute("type1", "spell")
+                    btn:SetAttribute("type2", "")
+                    btn:SetAttribute("spell", m.singleSpellName)
+                    btn:SetAttribute("unit", m.unit)
+                else
+                    btn:SetAttribute("type", "")
+                    btn:SetAttribute("type1", "")
+                    btn:SetAttribute("type2", "")
+                    btn:SetAttribute("spell", nil)
+                    btn:SetAttribute("unit", nil)
+                end
+                btn:Show()
+            end
+        end
+    end
+    if not locked then
+        for i = #members + 1, #popBtns do
+            popBtns[i]:Hide()
+        end
+        local totalH = POP_PAD * 2 + #members * POP_H + max(0, #members - 1) * ROW_GAP
+        pf:SetSize(POP_ROW_W + POP_PAD * 2, totalH)
+    end
+    return true
+end
+
 function UI.ShowClassPopout(anchorBtn, classToken)
     if BA.InLockdown() then
         return
@@ -830,62 +907,11 @@ function UI.ShowClassPopout(anchorBtn, classToken)
     end
     local pf = EnsurePopout()
     popActiveClass = classToken
-    local meta = BA.CLASS_META[classToken]
-    local hex = (meta and meta.hex) or "FFFFFF"
-
-    for i = 1, #members do
-        local m = members[i]
-        local btn = AcquirePopBtn(i)
-        btn._member = m
-        btn._anchorBtn = anchorBtn
-        btn:ClearAllPoints()
-        btn:SetPoint("TOPLEFT", pf, "TOPLEFT", POP_PAD, -(POP_PAD + (i - 1) * (POP_H + ROW_GAP)))
-
-        local st = ApplyStatusStyle(btn, m.effState or "none")
-        btn.icon:SetTexture(m.effIcon or 135995)
-        btn.icon:SetAlpha(m.effIcon and 1 or 0.35)
-        if m.effRem then
-            btn.timerFS:SetText(FormatClock(m.effRem))
-            btn.timerFS:SetTextColor(st.tx[1], st.tx[2], st.tx[3])
-        elseif m.effState == "missing" then
-            btn.timerFS:SetText("--:--")
-            btn.timerFS:SetTextColor(1, 0.42, 0.42)
-        else
-            btn.timerFS:SetText("")
-        end
-        btn.nameFS:SetText("|cff" .. hex .. m.name .. "|r")
-        btn.shield:SetShown(m.isTank == true)
-
-        local inRange = true
-        if m.unit ~= "player" and type(_G.UnitInRange) == "function" then
-            local okR, rng = pcall(_G.UnitInRange, m.unit)
-            if okR and canaccessvalue(rng) and rng == false then
-                inRange = false
-            end
-        end
-        btn.rangeFS:SetText(inRange and "R" or "")
-
-        if m.singleSpellName then
-            btn:SetAttribute("type", "spell")
-            btn:SetAttribute("type1", "spell")
-            btn:SetAttribute("type2", "")
-            btn:SetAttribute("spell", m.singleSpellName)
-            btn:SetAttribute("unit", m.unit)
-        else
-            btn:SetAttribute("type", "")
-            btn:SetAttribute("type1", "")
-            btn:SetAttribute("type2", "")
-            btn:SetAttribute("spell", nil)
-            btn:SetAttribute("unit", nil)
-        end
-        btn:Show()
-    end
-    for i = #members + 1, #popBtns do
-        popBtns[i]:Hide()
+    popAnchorBtn = anchorBtn
+    if not RefreshPopoutRows(anchorBtn, classToken, false) then
+        return
     end
 
-    local totalH = POP_PAD * 2 + #members * POP_H + max(0, #members - 1) * ROW_GAP
-    pf:SetSize(POP_ROW_W + POP_PAD * 2, totalH)
     pf:SetScale(GetBarScale())
     local baseLvl = (barFrame and barFrame:GetFrameLevel()) or 10
     pf:SetFrameStrata("LOW")
@@ -917,6 +943,30 @@ end
 ---------------------------------------------------------------------------
 -- Compact Vertical Buff Bar (LOW strata, SetToplevel(false), XiusCore Chrome)
 ---------------------------------------------------------------------------
+
+local function ShowSmartTooltip(btn)
+    if not _G.GameTooltip or not btn then return end
+    local tt = _G.GameTooltip
+    AnchorBarTooltip(tt, btn)
+    tt:SetText("Smart Buff / Self", 1, 0.82, 0)
+    local act = State.nextAction
+    if act then
+        tt:AddLine("Next: " .. tostring(act.label or act.spellName), 0.45, 0.95, 0.55)
+        tt:AddLine("Reason: " .. tostring(act.reason or ""), 0.85, 0.85, 0.85)
+    elseif State.hasOutOfRangeNeed then
+        tt:AddLine("Out of Range — unbuffed group members are too far away.", 0.72, 0.72, 0.76)
+    else
+        tt:AddLine("All assigned buffs active.", 0.45, 0.95, 0.55)
+    end
+    if State.selfRFRem then
+        tt:AddLine("Righteous Fury: " .. FormatClock(State.selfRFRem), 1.0, 0.84, 0.30)
+    end
+    if State.selfBlessRem then
+        tt:AddLine("Self Blessing: " .. FormatClock(State.selfBlessRem), 0.45, 0.95, 0.55)
+    end
+    tt:AddLine("Click or press your Smart Buff keybind.", 0.72, 0.72, 0.72)
+    tt:Show()
+end
 
 local function EnsureBuffBar()
     if barFrame then
@@ -1021,29 +1071,7 @@ local function EnsureBuffBar()
     smartBtn.botTimer = botTimer
 
     smartBtn:SetScript("OnEnter", function(self)
-        if not _G.GameTooltip then return end
-        local tt = _G.GameTooltip
-        AnchorBarTooltip(tt, self)
-        tt:SetText("Smart Buff / Self", 1, 0.82, 0)
-        local act = State.nextAction
-        local clickAct = State.smartClickAction or act
-        if act then
-            tt:AddLine("Next: " .. tostring(act.label or act.spellName), 0.45, 0.95, 0.55)
-            tt:AddLine("Reason: " .. tostring(act.reason or ""), 0.85, 0.85, 0.85)
-        elseif clickAct then
-            tt:AddLine("All assigned buffs active.", 0.45, 0.95, 0.55)
-            tt:AddLine("Click to refresh: " .. tostring(clickAct.label or clickAct.spellName), 0.85, 0.85, 0.85)
-        else
-            tt:AddLine("All assigned buffs active.", 0.45, 0.95, 0.55)
-        end
-        if State.selfRFRem then
-            tt:AddLine("Righteous Fury: " .. FormatClock(State.selfRFRem), 1.0, 0.84, 0.30)
-        end
-        if State.selfBlessRem then
-            tt:AddLine("Self Blessing: " .. FormatClock(State.selfBlessRem), 0.45, 0.95, 0.55)
-        end
-        tt:AddLine("Click or press your Smart Buff keybind.", 0.72, 0.72, 0.72)
-        tt:Show()
+        ShowSmartTooltip(self)
     end)
     smartBtn:SetScript("OnLeave", function(self)
         if _G.GameTooltip and _G.GameTooltip:IsOwned(self) then _G.GameTooltip:Hide() end
@@ -1108,6 +1136,24 @@ local function EnsureBuffBar()
 
     barFrame:SetScale(GetBarScale())
     ApplyFramePos(barFrame, "barPos", BA.DEFAULTS.barPos)
+
+    -- Lightweight throttled range check active ONLY while the buff bar is shown
+    local rangeAcc = 0
+    barFrame:SetScript("OnShow", function(self)
+        rangeAcc = 0
+        self:SetScript("OnUpdate", function(_, elapsed)
+            rangeAcc = rangeAcc + (elapsed or 0)
+            if rangeAcc >= RANGE_POLL_INTERVAL then
+                rangeAcc = 0
+                if BA.CheckRangeChanges then
+                    BA.CheckRangeChanges()
+                end
+            end
+        end)
+    end)
+    barFrame:SetScript("OnHide", function(self)
+        self:SetScript("OnUpdate", nil)
+    end)
     return barFrame
 end
 
@@ -1792,6 +1838,10 @@ function UI.Refresh()
         local st = ApplyStatusStyle(auraBtn, aState)
         auraBtn.icon:SetTexture(sa and sa.icon or 135893)
         auraBtn.icon:SetAlpha(sa and 1 or 0.40)
+        if auraBtn.icon.SetDesaturated then
+            auraBtn.icon:SetDesaturated(false)
+        end
+        auraBtn:SetAlpha(1.0)
         if horiz then
             auraBtn.label:SetText(sa and (sa.active and "ON" or "CAST") or "AURA")
         else
@@ -1817,11 +1867,31 @@ function UI.Refresh()
 
     -- 2. Update Self / RF / Smart-Buff Slot
     local act = State.nextAction
-    local smartState = (act and (act.reason == "Expiring" and "expiring" or "missing")) or "ok"
+    local isSelfRF = (act == nil and myClass == "PALADIN" and State.selfRFKnown == true and State.selfRFSpellName ~= nil)
+    local smartOOR = (act == nil and not isSelfRF and State.hasOutOfRangeNeed == true)
+    local smartIdle = (act == nil and not isSelfRF)
+    local rfThreshold = max(5, min(300, tonumber(db.refreshThreshold) or 60))
+    local smartState
+    if act then
+        smartState = (act.reason == "Expiring" or act.reason == "Expiring Self") and "expiring" or "missing"
+    elseif isSelfRF then
+        if State.selfRFRem then
+            smartState = (State.selfRFRem < rfThreshold) and "expiring" or "ok"
+        elseif db.autoRighteousFury then
+            smartState = "missing"
+        else
+            smartState = State.selfBlessRem and "ok" or "none"
+        end
+    else
+        smartState = smartOOR and "oor" or "ok"
+    end
     local sst = ApplyStatusStyle(smartBtn, smartState)
     smartBtn.icon:SetTexture((act and act.icon) or (myClass == "PALADIN" and 135962 or 135932))
+    if smartBtn.icon.SetDesaturated then
+        smartBtn.icon:SetDesaturated(smartIdle)
+    end
+    smartBtn:SetAlpha(smartOOR and OOR_ALPHA or (smartIdle and 0.65 or 1.0))
     if horiz then
-        -- Show only the primary/shortest active timer cleanly in the bottom strip (never overlapping the icon)
         local rfRem = State.selfRFRem
         local blRem = State.selfBlessRem
         local primaryRem = nil
@@ -1831,29 +1901,46 @@ function UI.Refresh()
             primaryRem = rfRem or blRem
         end
         smartBtn.topTimer:SetText("")
-        smartBtn.botTimer:SetText(primaryRem and FormatClock(primaryRem) or (act and "BUFF" or "OK"))
+        if act then
+            local isExpiring = (act.reason == "Expiring" or act.reason == "Expiring Self")
+            smartBtn.botTimer:SetText((isExpiring and primaryRem and FormatClock(primaryRem)) or "BUFF")
+        elseif isSelfRF then
+            smartBtn.botTimer:SetText(rfRem and FormatClock(rfRem) or "RF")
+        elseif smartOOR then
+            smartBtn.botTimer:SetText("OOR")
+        else
+            smartBtn.botTimer:SetText(primaryRem and FormatClock(primaryRem) or "OK")
+        end
         smartBtn.botTimer:SetTextColor(sst.tx[1], sst.tx[2], sst.tx[3])
     else
-        smartBtn.topTimer:SetText(State.selfRFRem and FormatClock(State.selfRFRem) or "")
+        smartBtn.topTimer:SetText(smartOOR and "OOR" or (State.selfRFRem and FormatClock(State.selfRFRem) or (act and act.spellID == BA.RIGHTEOUS_FURY_SPELL and "--:--" or "")))
         smartBtn.topTimer:SetTextColor(sst.tx[1], sst.tx[2], sst.tx[3])
         smartBtn.botTimer:SetText(State.selfBlessRem and FormatClock(State.selfBlessRem) or "")
         smartBtn.botTimer:SetTextColor(sst.tx[1], sst.tx[2], sst.tx[3])
     end
 
     if not locked then
-        local clickAct = State.smartClickAction or act
-        if clickAct and clickAct.spellName and clickAct.unit then
+        if act and act.spellName and act.unit then
             smartBtn:SetAttribute("type", "spell")
             smartBtn:SetAttribute("type1", "spell")
             smartBtn:SetAttribute("type2", "")
-            smartBtn:SetAttribute("spell", clickAct.spellName)
-            smartBtn:SetAttribute("unit", clickAct.unit)
-        else
-            smartBtn:SetAttribute("type", "")
-            smartBtn:SetAttribute("type1", "")
+            smartBtn:SetAttribute("spell", act.spellName)
+            smartBtn:SetAttribute("unit", act.unit)
+            smartBtn:SetAttribute("macrotext", nil)
+        elseif isSelfRF then
+            smartBtn:SetAttribute("type", "spell")
+            smartBtn:SetAttribute("type1", "spell")
             smartBtn:SetAttribute("type2", "")
+            smartBtn:SetAttribute("spell", State.selfRFSpellName)
+            smartBtn:SetAttribute("unit", "player")
+            smartBtn:SetAttribute("macrotext", nil)
+        else
+            smartBtn:SetAttribute("type", nil)
+            smartBtn:SetAttribute("type1", nil)
+            smartBtn:SetAttribute("type2", nil)
             smartBtn:SetAttribute("spell", nil)
             smartBtn:SetAttribute("unit", nil)
+            smartBtn:SetAttribute("macrotext", nil)
         end
     end
 
@@ -1906,16 +1993,24 @@ function UI.Refresh()
                 local meta = BA.CLASS_META[cls]
                 btn._summary = s
                 btn._tipHeader = ((meta and meta.name) or cls) .. (s.label and (" — " .. s.label) or "")
-                local st = ApplyStatusStyle(btn, s.state or "none")
+                local isOOR = (s.outOfRange == true)
+                local st = ApplyStatusStyle(btn, isOOR and "oor" or (s.state or "none"))
                 btn.classIcon:SetTexture((meta and meta.icon) or 134400)
                 btn.classIcon:SetAlpha(s.total > 0 and 1.0 or 0.42)
+                if btn.classIcon.SetDesaturated then
+                    btn.classIcon:SetDesaturated(isOOR)
+                end
                 if s.icon then
                     btn.buffIcon:SetTexture(s.icon)
                     btn.buffIcon:SetAlpha(s.total > 0 and 1.0 or 0.40)
+                    if btn.buffIcon.SetDesaturated then
+                        btn.buffIcon:SetDesaturated(isOOR)
+                    end
                     btn.buffIcon:Show()
                 else
                     btn.buffIcon:Hide()
                 end
+                btn:SetAlpha(isOOR and OOR_ALPHA or 1.0)
                 if s.state == "unknown" then
                     btn.timerFS:SetText("?")
                 elseif s.state == "missing" and s.missing > 0 then
@@ -1955,13 +2050,21 @@ function UI.Refresh()
                     end
                     btn:Show()
                 end
-                local st = ApplyStatusStyle(btn, s.state or "none")
+                local isOOR = (s.outOfRange == true)
+                local st = ApplyStatusStyle(btn, isOOR and "oor" or (s.state or "none"))
                 local cMeta = BA.CLASS_META[myClass]
                 btn.classIcon:SetTexture((cMeta and cMeta.icon) or 134400)
                 btn.classIcon:SetAlpha(1)
+                if btn.classIcon.SetDesaturated then
+                    btn.classIcon:SetDesaturated(isOOR)
+                end
                 btn.buffIcon:SetTexture(s.icon or 135932)
                 btn.buffIcon:SetAlpha(1)
+                if btn.buffIcon.SetDesaturated then
+                    btn.buffIcon:SetDesaturated(isOOR)
+                end
                 btn.buffIcon:Show()
+                btn:SetAlpha(isOOR and OOR_ALPHA or 1.0)
                 if s.state == "unknown" then
                     btn.timerFS:SetText("?")
                 elseif s.state == "missing" and s.missing > 0 then
@@ -1989,6 +2092,24 @@ function UI.Refresh()
         else
             local contentH = topOffset + rowIdx * ROW_H + max(0, rowIdx - 1) * ROW_GAP + BAR_PAD
             barFrame:SetSize(BAR_W, max(topOffset + BAR_PAD, contentH))
+        end
+    end
+
+    if popoutFrame and popoutFrame:IsShown() and popActiveClass then
+        RefreshPopoutRows(popAnchorBtn, popActiveClass, locked)
+    end
+
+    if _G.GameTooltip and _G.GameTooltip.IsOwned then
+        if smartBtn and smartBtn:IsShown() and _G.GameTooltip:IsOwned(smartBtn) then
+            ShowSmartTooltip(smartBtn)
+        else
+            for i = 1, rowIdx do
+                local cb = classBtns[i]
+                if cb and cb:IsShown() and _G.GameTooltip:IsOwned(cb) and cb._summary then
+                    ShowCellTooltip(cb)
+                    break
+                end
+            end
         end
     end
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.0.4 (2027-01-02)
+
+- Improved `Modules/BuffAssignments.lua` and `BuffAssignmentsUI.lua` with blessing-name indexing, per-unit range checks, and live class popout row refreshes.
+- Updated `Modules/BuffTracker` (`Core.lua`, `Engine.lua`, `Display.lua`, `Options.lua`) and `Core.lua` for WoW Forever 1.60.1 stability and 3-theme polish.
+
 ## 2.0.1
 
 ### Added

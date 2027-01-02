@@ -696,11 +696,12 @@ end
 
 function Fn.CoinString(copper)
     copper = math.abs(Fn.Round(copper or 0))
-    if GetCoinTextureString then
-        return GetCoinTextureString(copper, 12)
-    end
     if C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString then
         return C_CurrencyInfo.GetCoinTextureString(copper, 12)
+    end
+    local legacyCoin = _G.GetCoinTextureString
+    if type(legacyCoin) == "function" then
+        return legacyCoin(copper, 12)
     end
     local g = math.floor(copper / 10000)
     local s = math.floor((copper % 10000) / 100)
@@ -4278,10 +4279,14 @@ end
 function Fn.GetWatchedFactionIDForQuests()
     if C_Reputation and C_Reputation.GetWatchedFactionData then
         local ok, data = pcall(C_Reputation.GetWatchedFactionData)
-        if ok and type(data) == "table" and not Fn.ValueHidden(data) and not Fn.ValueHidden(data.factionID) then
-            local id = tonumber(data.factionID)
-            if id and id > 0 then
-                return id
+        if ok and type(data) == "table" and not Fn.ValueHidden(data) then
+            ---@type any
+            local fd = data
+            if not Fn.ValueHidden(fd.factionID) then
+                local id = tonumber(fd.factionID)
+                if id and id > 0 then
+                    return id
+                end
             end
         end
     end

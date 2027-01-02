@@ -354,9 +354,6 @@ function FBT:InitDB()
         db.dbVersion = 22
     end
     if version < 23 then
-        if db.showFarmGPH == nil then
-            db.showFarmGPH = true
-        end
         if db.showFarmLoot == nil then
             db.showFarmLoot = false
         end
